@@ -19,10 +19,9 @@ add_library(tools STATIC
     rga_preprocessor.cpp
 )
 
-if(SP_VISION_HAS_RGA)
+target_link_libraries(tools PUBLIC ${OpenCV_LIBS} fmt::fmt)
+if(RGA_INCLUDE_DIR AND RGA_LIB)
     target_compile_definitions(tools PUBLIC SP_VISION_USE_RGA)
     target_include_directories(tools PUBLIC ${RGA_INCLUDE_DIR})
-    target_link_libraries(tools ${OpenCV_LIBS} fmt::fmt ${RGA_LIB})
-else()
-    target_link_libraries(tools ${OpenCV_LIBS} fmt::fmt)
+    target_link_libraries(tools PUBLIC ${RGA_LIB})
 endif()

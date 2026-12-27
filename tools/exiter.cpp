@@ -5,7 +5,7 @@
 
 namespace tools
 {
-bool exit_ = false;
+volatile std::sig_atomic_t exit_ = 0;
 bool exiter_inited_ = false;
 
 Exiter::Exiter()

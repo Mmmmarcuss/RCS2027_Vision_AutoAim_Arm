@@ -48,7 +48,8 @@ MultiThreadDetector::MultiThreadDetector(const std::string & config_path, bool d
 
   rknn_tensor_attr in_attr{};
   in_attr.index = 0;
-  rknn_query(rknn_ctxs_[0], RKNN_QUERY_INPUT_ATTR, &in_attr, sizeof(in_attr));
+  if (rknn_query(rknn_ctxs_[0], RKNN_QUERY_INPUT_ATTR, &in_attr, sizeof(in_attr)) < 0 ||
+      in_attr.n_dims != 4) throw std::runtime_error("invalid RKNN input");
   if (in_attr.fmt == RKNN_TENSOR_NCHW) {
     rknn_in_c_ = static_cast<int>(in_attr.dims[1]);
     rknn_in_h_ = static_cast<int>(in_attr.dims[2]);
@@ -61,7 +62,9 @@ MultiThreadDetector::MultiThreadDetector(const std::string & config_path, bool d
 
   rknn_tensor_attr out_attr{};
   out_attr.index = 0;
-  rknn_query(rknn_ctxs_[0], RKNN_QUERY_OUTPUT_ATTR, &out_attr, sizeof(out_attr));
+  if (rknn_in_c_ != 3 || rknn_query(rknn_ctxs_[0], RKNN_QUERY_OUTPUT_ATTR, &out_attr, sizeof(out_attr)) < 0 ||
+      out_attr.n_dims != 3 || !out_attr.dims[1] || !out_attr.dims[2])
+    throw std::runtime_error("invalid RKNN tensor dimensions");
   rknn_out_dim1_ = static_cast<int>(out_attr.dims[1]);
   rknn_out_dim2_ = static_cast<int>(out_attr.dims[2]);
 
@@ -117,31 +120,46 @@ void MultiThreadDetector::rknn_worker_loop(int worker_id)
       job_queue_.pop_front();
     }
 
-    double scale = 1.0;
-    uint8_t * input_buf = preproc.process(job.img, rknn_in_w_, rknn_in_h_, rknn_input_rgb_, scale);
-
-    rknn_input inputs[1]{};
-    inputs[0].index = 0;
-    inputs[0].type = RKNN_TENSOR_UINT8;
-    inputs[0].fmt = RKNN_TENSOR_NHWC;
-    inputs[0].size = static_cast<uint32_t>(rknn_in_w_ * rknn_in_h_ * rknn_in_c_);
-    inputs[0].buf = input_buf;
-
+    double inference_ms = -1;
     std::list<Armor> armors;
-    if (rknn_inputs_set(ctx, 1, inputs) >= 0 && rknn_run(ctx, nullptr) >= 0) {
-      rknn_output outputs[1]{};
-      outputs[0].index = 0;
-      outputs[0].want_float = 1;
-      if (rknn_outputs_get(ctx, 1, outputs, nullptr) >= 0) {
-        cv::Mat out_mat(rknn_out_dim1_, rknn_out_dim2_, CV_32F, outputs[0].buf);
-        armors = postprocessor.postprocess(scale, out_mat, job.img, 0);
-        rknn_outputs_release(ctx, 1, outputs);
-      }
-    }
+    try {
+      double scale = 1.0;
+      uint8_t * input_buf = preproc.process(job.img, rknn_in_w_, rknn_in_h_, rknn_input_rgb_, scale);
 
+      rknn_input inputs[1]{};
+      inputs[0].index = 0;
+      inputs[0].type = RKNN_TENSOR_UINT8;
+      inputs[0].fmt = RKNN_TENSOR_NHWC;
+      inputs[0].size = static_cast<uint32_t>(rknn_in_w_ * rknn_in_h_ * rknn_in_c_);
+      inputs[0].buf = input_buf;
+
+      const auto start = std::chrono::steady_clock::now();
+      if (input_buf && rknn_inputs_set(ctx, 1, inputs) >= 0 && rknn_run(ctx, nullptr) >= 0) {
+        rknn_output outputs[1]{};
+        outputs[0].index = 0;
+        outputs[0].want_float = 1;
+        if (rknn_outputs_get(ctx, 1, outputs, nullptr) >= 0) {
+          const auto elapsed = std::chrono::steady_clock::now() - start;
+          cv::Mat out_mat(rknn_out_dim1_, rknn_out_dim2_, CV_32F, outputs[0].buf);
+          try {
+            armors = postprocessor.postprocess(scale, out_mat, job.img, 0);
+          } catch (...) {
+            rknn_outputs_release(ctx, 1, outputs);
+            throw;
+          }
+          if (rknn_outputs_release(ctx, 1, outputs) >= 0)
+            inference_ms = std::chrono::duration<double, std::milli>(elapsed).count();
+        }
+      }
+
+    } catch (const std::exception & e) {
+      tools::logger()->error("RKNN frame rejected: {}", e.what());
+    }
     {
       std::lock_guard<std::mutex> lk(result_mtx_);
-      ready_results_[job.seq] = {std::move(job.img), std::move(armors), job.t};
+      if (job.seq < next_pop_seq_) continue; // Another core already returned a newer frame.
+      ready_results_[job.seq] = {std::move(job.img), std::move(armors), job.t, inference_ms};
+      while (ready_results_.size() > 8) ready_results_.erase(ready_results_.begin());
     }
     result_cv_.notify_all();
   }
@@ -160,19 +178,8 @@ void MultiThreadDetector::push(cv::Mat img, std::chrono::steady_clock::time_poin
 
 std::tuple<std::list<Armor>, std::chrono::steady_clock::time_point> MultiThreadDetector::pop()
 {
-  RknnResult res;
-  {
-    std::unique_lock<std::mutex> lk(result_mtx_);
-    result_cv_.wait_for(lk, std::chrono::milliseconds(100), [&] {
-      return rknn_stop_.load() || !ready_results_.empty();
-    });
-    if (ready_results_.empty()) return {std::list<Armor>{}, std::chrono::steady_clock::now()};
-    auto it = ready_results_.begin();
-    res = std::move(it->second);
-    next_pop_seq_ = it->first + 1;
-    ready_results_.erase(it);
-  }
-  return {std::move(res.armors), res.t};
+  auto [img, armors, t] = debug_pop();
+  return {std::move(armors), t};
 }
 
 std::tuple<cv::Mat, std::list<Armor>, std::chrono::steady_clock::time_point>
@@ -189,6 +196,7 @@ MultiThreadDetector::debug_pop()
     }
     auto it = ready_results_.begin();
     res = std::move(it->second);
+    inference_ms_ = res.inference_ms;
     next_pop_seq_ = it->first + 1;
     ready_results_.erase(it);
   }

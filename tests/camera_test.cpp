@@ -31,6 +31,7 @@ int main(int argc, char * argv[])
   while (!exiter.exit()) {
     camera.read(img, timestamp);
 
+    if (img.empty()) continue;
     auto dt = tools::delta_time(timestamp, last_stamp);
     last_stamp = timestamp;
 

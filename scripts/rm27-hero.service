@@ -1,0 +1,18 @@
+[Unit]
+Description=RM27 vision
+After=local-fs.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/RCS2027VisionAutoAimArm
+ExecStart=/usr/bin/bash %h/RCS2027VisionAutoAimArm/autostart.sh
+Restart=on-failure
+RestartPreventExitStatus=73
+RestartSec=3
+TimeoutStopSec=8
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

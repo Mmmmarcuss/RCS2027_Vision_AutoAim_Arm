@@ -45,7 +45,10 @@ public:
   // 多返回一个原始图片，用于调试
   std::tuple<cv::Mat, std::list<Armor>, std::chrono::steady_clock::time_point> debug_pop();
 
+  double inference_ms() const { return inference_ms_; }
+
 private:
+  double inference_ms_{-1};
   struct RknnJob
   {
     uint64_t seq{0};
@@ -57,6 +60,7 @@ private:
     cv::Mat img;
     std::list<Armor> armors;
     std::chrono::steady_clock::time_point t;
+    double inference_ms{-1};  // Negative when the RKNN call failed.
   };
 
   void rknn_worker_loop(int worker_id);

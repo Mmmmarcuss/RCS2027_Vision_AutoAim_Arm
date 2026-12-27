@@ -7,11 +7,6 @@
 #include <array>
 #include <cmath>
 
-#ifdef __linux__
-#include <pthread.h>
-#include <sched.h>
-#endif
-
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
@@ -101,7 +96,7 @@ void draw_autoaim_overlay(
     {255, 255, 0}, 0.75 * safe_font_scale, 2);
 
   auto status = fmt::format(
-    "state={} ctrl={} shoot={} yaw={:.3f} pitch={:.3f}", tracker_state, command.control,
+    "state={} ctrl={} shoot={} internal(rad) yaw={:.3f} pitch={:.3f}", tracker_state, command.control,
     command.shoot, command.yaw, command.pitch);
   tools::draw_text(
     image, status, {10, static_cast<int>(std::lround(32.0 * safe_font_scale))}, {0, 255, 255},
@@ -148,6 +143,7 @@ AutoAimPipeline::AutoAimPipeline(
   } else if (yaml["enable_viz"]) {
     enable_viz_ = yaml["enable_viz"].as<bool>();
   }
+  if (yaml["show_raw"]) enable_raw_viz_ = yaml["show_raw"].as<bool>();
   if (yaml["enable_ros2_raw_image_publish"]) {
     enable_raw_viz_ = yaml["enable_ros2_raw_image_publish"].as<bool>();
   }
@@ -230,14 +226,6 @@ void AutoAimPipeline::start_viz_thread()
 
   viz_stop_.store(false);
   viz_thread_ = std::thread([this]() {
-#ifdef __linux__
-    // 将可视化线程绑定至 RK3588 Cortex-A55 小核（CPU 0-3），避免抢占 A76 主循环
-    cpu_set_t cpuset;
-    CPU_ZERO(&cpuset);
-    for (int c = 0; c < 4; ++c) CPU_SET(c, &cpuset);
-    pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset);
-#endif
-
     while (true) {
       VizFrame frame;
       {
@@ -263,6 +251,9 @@ void AutoAimPipeline::start_viz_thread()
       draw_autoaim_overlay(
         overlay_img, frame.armors, frame.command, frame.tracker_state, frame.search_color,
         frame.self_color, frame.fps, overlay_font_scale_, frame.aim_point_px);
+      if (frame.inference_ms >= 0)
+        tools::draw_text(overlay_img, fmt::format("RKNN {:.1f} ms", frame.inference_ms),
+                         {10, overlay_img.rows - 12}, {0, 255, 255}, 0.7);
 
       cv::Mat scaled_overlay;
       if (viz_scale_ < 0.999) {
@@ -335,13 +326,27 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
       std::chrono::steady_clock::time_point cap_ts;
       while (!exiter.exit() && !stop_requested_.load()) {
         camera_.read(cap_img, cap_ts);
-        if (!cap_img.empty()) {
+        if (cap_img.empty()) {
+          if (hooks_.on_no_camera_frame) hooks_.on_no_camera_frame();
+          continue;
+        }
+        if (!hooks_.accept_image || hooks_.accept_image(cap_img, cap_ts)) {
           mt_detector_->push(std::move(cap_img), cap_ts);
         }
       }
       mt_detector_->stop();
     });
   }
+
+  // A throw from a callback must not destroy a joinable capture thread.
+  struct CaptureGuard {
+    std::thread & thread;
+    std::atomic<bool> & stop;
+    ~CaptureGuard() {
+      stop.store(true);
+      if (thread.joinable()) thread.join();
+    }
+  } guard{capture_thread, stop_requested_};
 
   auto fps_window_begin = std::chrono::steady_clock::now();
   int fps_window_frames = 0;
@@ -370,6 +375,7 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
     } else {
       tools::ProfileScope scope(profile_log_, "camera.read");
       camera_.read(img, timestamp);
+      if (!img.empty() && hooks_.accept_image && !hooks_.accept_image(img, timestamp)) continue;
     }
 
     if (img.empty()) {
@@ -379,12 +385,23 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
       continue;
     }
 
+    if (mt_detector_ && hooks_.on_inference) {
+      bool ok = mt_detector_->inference_ms() >= 0;
+      hooks_.on_inference(ok);
+      if (!ok) continue;
+    }
     Eigen::Quaterniond q = Eigen::Quaterniond::Identity();
     if (hooks_.get_imu) {
       tools::ProfileScope scope(profile_log_, "io.get_imu");
       q = hooks_.get_imu(timestamp);
     }
 
+    if (hooks_.reset_tracking && hooks_.reset_tracking()) {
+      tracker_.reset();
+      aimer_.reset();
+      shooter_.reset();
+      last_pitch_cmd_valid_ = false;
+    }
     if (++imu_log_counter >= 200) {
       imu_log_counter = 0;
       tools::logger()->info(
@@ -421,6 +438,7 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
 
     io::Command command{false, false, 0, 0};
     if (tracker_.state() == "lost") {
+      aimer_.reset();
       if (hooks_.on_lost) {
         tools::ProfileScope scope(profile_log_, "hooks.on_lost");
         if (auto lost_cmd = hooks_.on_lost(gimbal_pos); lost_cmd.has_value()) {
@@ -435,11 +453,13 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
       command = aimer_.aim(targets, timestamp, bullet_speed, shoot_mode);
     }
 
+    const auto requested_pitch = command.pitch;
     apply_pitch_guard(command, gimbal_pos);
 
     {
       tools::ProfileScope scope(profile_log_, "shooter.shoot");
       command.shoot = shooter_.shoot(command, aimer_, targets, gimbal_pos);
+      if (requested_pitch != command.pitch) command.shoot = false;
     }
 
     if (!control_enabled_.load()) {
@@ -505,7 +525,8 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
       }
 
       VizFrame vf{std::move(img),        std::move(armors), command, tracker_.state(),
-                  search_color,          self_color,        publish_fps, aim_point_px};
+                  search_color,          self_color,        publish_fps, aim_point_px,
+                  mt_detector_ ? mt_detector_->inference_ms() : -1.0};
       {
         std::lock_guard<std::mutex> lk(viz_mtx_);
         latest_viz_ = std::move(vf);
@@ -516,7 +537,7 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
 
   stop_viz_thread();
   if (mt_detector_) mt_detector_->stop();
-  if (capture_thread.joinable()) capture_thread.join();
+  stop_requested_.store(true);
 }
 
 }  // namespace auto_aim

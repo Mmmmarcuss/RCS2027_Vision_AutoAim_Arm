@@ -3,6 +3,7 @@
 
 #include <Eigen/Dense>  // 必须在opencv2/core/eigen.hpp上面
 #include <fstream>
+#include <stdexcept>
 #include <opencv2/core/eigen.hpp>
 #include <opencv2/opencv.hpp>
 
@@ -29,8 +30,12 @@ Eigen::Quaterniond read_q(const std::string & q_path)
 {
   std::ifstream q_file(q_path);
   double w, x, y, z;
-  q_file >> w >> x >> y >> z;
-  return {w, x, y, z};
+  if (!(q_file >> w >> x >> y >> z))
+    throw std::runtime_error("Missing or incomplete pose: " + q_path);
+  Eigen::Quaterniond q(w, x, y, z);
+  if (!q.coeffs().allFinite() || std::abs(q.norm() - 1) > 1e-3)
+    throw std::runtime_error("Invalid orientation: " + q_path);
+  return q;
 }
 
 void load(
@@ -58,8 +63,8 @@ void load(
     auto img_path = fmt::format("{}/{}.jpg", input_folder, i);
     auto q_path = fmt::format("{}/{}.txt", input_folder, i);
     auto img = cv::imread(img_path);
-    Eigen::Quaterniond q = read_q(q_path);
     if (img.empty()) break;
+    Eigen::Quaterniond q = read_q(q_path);
 
     // 计算云台的欧拉角
     Eigen::Matrix3d R_imubody2imuabs = q.toRotationMatrix();

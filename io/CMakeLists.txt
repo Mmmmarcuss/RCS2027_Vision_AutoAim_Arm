@@ -1,44 +1,34 @@
 cmake_minimum_required(VERSION 3.16)
 
-find_package(yaml-cpp REQUIRED)
-find_package(fastcdr REQUIRED)
-
 add_subdirectory(serial)
+add_library(io STATIC camera.cpp hikrobot/hikrobot.cpp)
+if(RM27_OTHER_ROBOTS OR RM27_ROS)
+    target_sources(io PRIVATE cboard.cpp)
+endif()
+if(RM27_ROS)
+    target_sources(io PRIVATE usbcamera/usbcamera.cpp)
+endif()
 
-# 创建目标 io
-add_library(io STATIC 
-    hikrobot/hikrobot.cpp    
-    mindvision/mindvision.cpp  
-    usbcamera/usbcamera.cpp  
-    camera.cpp
-    cboard.cpp
-    dm_imu/dm_imu.cpp
-    gimbal/gimbal.cpp
-)
-
-# hikrobot
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    set(sdk_arch arm64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    set(sdk_arch amd64)
+else()
+    message(FATAL_ERROR "Unsupported architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
 target_include_directories(io PUBLIC hikrobot/include)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
-  target_link_directories(io PUBLIC hikrobot/lib/amd64)
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-  target_link_directories(io PUBLIC hikrobot/lib/arm64)
-else()
-  message(FATAL_ERROR "Unsupported architecture: ${CMAKE_HOST_SYSTEM_PROCESSOR}!")
+target_link_directories(io PUBLIC hikrobot/lib/${sdk_arch})
+target_link_libraries(io PUBLIC MvCameraControl usb-1.0 yaml-cpp serial)
+if(RM27_MINDVISION)
+    target_sources(io PRIVATE mindvision/mindvision.cpp)
+    target_compile_definitions(io PRIVATE RM27_MINDVISION)
+    target_include_directories(io PUBLIC mindvision/include)
+    target_link_directories(io PUBLIC mindvision/lib/${sdk_arch})
+    target_link_libraries(io PUBLIC MVSDK)
 endif()
-
-# mindvision
-target_include_directories(io PUBLIC mindvision/include)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
-  target_link_directories(io PUBLIC mindvision/lib/amd64)
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-  target_link_directories(io PUBLIC mindvision/lib/arm64)
-else()
-  message(FATAL_ERROR "Unsupported architecture: ${CMAKE_HOST_SYSTEM_PROCESSOR}!")
-endif()
-
-target_link_libraries(io MvCameraControl MVSDK usb-1.0 yaml-cpp serial)
 
 ################## 检查 ROS 环境 ##################
+if(RM27_ROS)
 find_package(ament_cmake QUIET)
 find_package(rclcpp QUIET)
 find_package(std_msgs QUIET)
@@ -60,4 +50,8 @@ else()
     include_directories(${std_msgs_INCLUDE_DIRS})
     include_directories(${sensor_msgs_INCLUDE_DIRS})
     ament_target_dependencies(io rclcpp std_msgs sensor_msgs sp_msgs dji_referee_protocol)
+endif()
+
+else()
+    target_compile_definitions(io PUBLIC RM27_NO_ROS)
 endif()

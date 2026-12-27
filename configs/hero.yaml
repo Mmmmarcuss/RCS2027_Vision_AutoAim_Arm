@@ -1,0 +1,57 @@
+# RM27 Hero / Hikrobot MV-CS016-10UC / RK3588
+# Bench defaults: output inhibited until calibrated and commissioned.
+commissioned: false
+auto_fire: false  # Allow fire advice in mode 2 only. The controller decides.
+com_port: "/dev/gimbal"   # "" for disconnected bench
+rx_timeout_ms: 50
+max_age_ms: 80
+camera_timeout_ms: 150
+pose_tolerance_ms: 20
+# Symmetric circle grid: verify columns, rows and center spacing (mm).
+pattern_cols: 10
+pattern_rows: 7
+center_distance_mm: 40
+camera_name: "hikrobot"
+serial_number: ""
+rotate_180_deg: false
+exposure_ms: 2
+gain: 10
+enable_viz: false
+show_raw: false
+profile_log_enabled: false
+yolo_name: yolov8
+inference_backend: rknn
+rknn_model_path: assets/Infantry-v8n_hybrid.rknn
+rknn_input_rgb: true
+rknn_num_threads: 3
+min_confidence: 0.5
+classify_model: assets/tiny_resnet.onnx
+use_traditional: false
+use_roi: false
+min_detect_count: 5
+max_temp_lost_count: 15
+outpost_max_temp_lost_count: 75
+use_kalman: true
+
+# Synthetic intrinsics for a 1440x1080 bench preview only. Replace the whole block.
+camera_matrix: [1440, 0, 720, 0, 1440, 540, 0, 0, 1]
+distort_coeffs: [0, 0, 0, 0, 0]
+R_gimbal2imubody: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+R_camera2gimbal: [0, 0, 1, -1, 0, 0, 0, -1, 0]
+t_camera2gimbal: [0, 0, 0]
+# UART Pitch is positive up. Pipeline limits below use positive down.
+yaw_offset: 0
+pitch_offset: 0
+pitch_guard_enabled: true
+pitch_cmd_min_deg: 0
+pitch_cmd_max_deg: 0
+pitch_cmd_max_step_deg: 1.5
+pitch_guard_max_error_deg: 5
+comming_angle: 55
+leaving_angle: 20
+decision_speed: 7
+high_speed_delay_time: 0.0
+low_speed_delay_time: 0.0
+first_tolerance: 3
+second_tolerance: 2
+judge_distance: 2

@@ -6,7 +6,7 @@
 #include <opencv2/opencv.hpp>
 #include <string>
 
-#if __has_include(<rclcpp/rclcpp.hpp>)
+#if !defined(RM27_NO_ROS) && __has_include(<rclcpp/rclcpp.hpp>)
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/executors/single_threaded_executor.hpp>
 #define SP_VISION_HAS_RCLCPP 1

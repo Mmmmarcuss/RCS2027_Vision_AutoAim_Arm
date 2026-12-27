@@ -4,4 +4,4 @@ add_library(omniperception OBJECT
     decider.cpp
     perceptron.cpp
 )
-target_link_libraries(omniperception ${SP_VISION_INFER_LIBS})
+target_link_libraries(omniperception tools ${RKNN_RT_LIB})

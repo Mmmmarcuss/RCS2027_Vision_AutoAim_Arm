@@ -20,6 +20,11 @@ public:
   Tracker(const std::string & config_path, Solver & solver);
 
   std::string state() const;
+  void reset() {
+    state_ = pre_state_ = "lost";
+    detect_count_ = temp_lost_count_ = 0;
+    max_temp_lost_count_ = normal_temp_lost_count_;
+  }
 
   std::list<Target> track(std::list<Armor> & armors, std::chrono::steady_clock::time_point t);
 

@@ -4,7 +4,9 @@
 #include <utility>
 
 #include "hikrobot/hikrobot.hpp"
+#ifdef RM27_MINDVISION
 #include "mindvision/mindvision.hpp"
+#endif
 #include "tools/yaml.hpp"
 
 namespace io
@@ -18,9 +20,13 @@ Camera::Camera(const std::string & config_path)
   gain_ = yaml["gain"] ? yaml["gain"].as<double>() : 0.0;
 
   if (camera_name == "mindvision") {
+#ifdef RM27_MINDVISION
     auto gamma = tools::read<double>(yaml, "gamma");
     auto vid_pid = yaml["vid_pid"] ? yaml["vid_pid"].as<std::string>() : std::string{};
     camera_ = std::make_unique<MindVision>(exposure_ms_, gamma, vid_pid);
+#else
+    throw std::runtime_error("MindVision disabled; set RM27_MINDVISION=ON");
+#endif
   }
 
   else if (camera_name == "hikrobot") {

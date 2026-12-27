@@ -49,6 +49,9 @@ struct PipelineFrameContext
  */
 struct PipelineHooks
 {
+  std::function<bool(const cv::Mat &, std::chrono::steady_clock::time_point)> accept_image;
+  std::function<void(bool)> on_inference;
+  std::function<bool()> reset_tracking;
   // 获取指定时间戳对应的云台四元数（用于 PnP 坐标变换与时间同步）
   std::function<Eigen::Quaterniond(std::chrono::steady_clock::time_point)> get_imu;
 
@@ -69,7 +72,7 @@ struct PipelineHooks
   std::function<void(const PipelineFrameContext &)> on_frame_done;
 
   // 在 Cortex-A55 异步可视化线程中回调，提供缩放后的原图（可选）与叠加图
-  std::function<void(const cv::Mat & raw_img, const cv::Mat & overlay_img)> on_viz_frame;
+  std::function<void(const cv::Mat & raw_img, cv::Mat & overlay_img)> on_viz_frame;
 
   // 相机连续空帧时的回调
   std::function<void()> on_no_camera_frame;
@@ -126,6 +129,7 @@ private:
     std::string self_color;
     double fps{0.0};
     std::optional<cv::Point> aim_point_px;
+    double inference_ms;
   };
 
   void start_viz_thread();

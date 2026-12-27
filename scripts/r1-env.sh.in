@@ -1,0 +1,5 @@
+# Source from the build directory. Keep SDK discovery local to this process.
+rknn_lib='@SP_RKNN_ROOT@/lib'
+mvs_lib='@PROJECT_SOURCE_DIR@/io/hikrobot/lib/arm64'
+export MVCAM_COMMON_RUNENV="${MVCAM_COMMON_RUNENV:-/opt/MVS/lib}"
+export LD_LIBRARY_PATH="$rknn_lib:$mvs_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

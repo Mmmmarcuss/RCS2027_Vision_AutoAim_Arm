@@ -79,6 +79,7 @@ std::list<Target> Tracker::track(std::list<Armor> & armors, std::chrono::steady_
     return {};
   }
 
+  if (state_ == "lost") return {};
   // 收敛效果检测：
   if (
     std::accumulate(

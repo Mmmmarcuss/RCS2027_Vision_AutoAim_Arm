@@ -33,12 +33,11 @@ HikRobot::HikRobot(
   capturing_(false),
   capture_quit_(false),
   queue_(1),
-  has_last_data_(false),
   vid_(-1),
   pid_(-1),
   serial_number_(serial_number)
 {
-  set_vid_pid(vid_pid);
+  if (!vid_pid.empty()) set_vid_pid(vid_pid);
   if (libusb_init(NULL)) tools::logger()->warn("Unable to init libusb!");
 
   daemon_thread_ = std::thread{[this] {
@@ -92,23 +91,9 @@ void HikRobot::read(cv::Mat & img, std::chrono::steady_clock::time_point & times
 {
   CameraData data;
   if (!queue_.pop_for(data, 50ms)) {
-    if (!has_last_data_) {
-      static auto last_warn = std::chrono::steady_clock::time_point::min();
-      auto now = std::chrono::steady_clock::now();
-      if (
-        last_warn == std::chrono::steady_clock::time_point::min() ||
-        std::chrono::duration_cast<std::chrono::seconds>(now - last_warn).count() >= 1) {
-        tools::logger()->warn("HikRobot read timeout: no frame available yet");
-        last_warn = now;
-      }
-      img = cv::Mat();
-      timestamp = now;
-      return;
-    }
-    data = last_data_;
-  } else {
-    last_data_ = data;
-    has_last_data_ = true;
+    img.release();
+    timestamp = std::chrono::steady_clock::now();
+    return;
   }
 
   img = data.img;
@@ -199,7 +184,6 @@ void HikRobot::capture_start()
     auto last_timeout_log = std::chrono::steady_clock::time_point::min();
 
     MV_FRAME_OUT raw;
-    MV_CC_PIXEL_CONVERT_PARAM cvt_param;
 
     while (!capture_quit_) {
       std::this_thread::sleep_for(1ms);
@@ -232,34 +216,15 @@ void HikRobot::capture_start()
       timeout_count = 0;
 
       auto timestamp = std::chrono::steady_clock::now();
-      cv::Mat img(cv::Size(raw.stFrameInfo.nWidth, raw.stFrameInfo.nHeight), CV_8U, raw.pBufAddr);
-
-      cvt_param.nWidth = raw.stFrameInfo.nWidth;
-      cvt_param.nHeight = raw.stFrameInfo.nHeight;
-
-      cvt_param.pSrcData = raw.pBufAddr;
-      cvt_param.nSrcDataLen = raw.stFrameInfo.nFrameLen;
-      cvt_param.enSrcPixelType = raw.stFrameInfo.enPixelType;
-
-      cvt_param.pDstBuffer = img.data;
-      cvt_param.nDstBufferSize = img.total() * img.elemSize();
-      cvt_param.enDstPixelType = PixelType_Gvsp_BGR8_Packed;
-
-      //// ret = MV_CC_ConvertPixelType(handle_, &cvt_param);
-      // const auto & frame_info = raw.stFrameInfo;
-      // auto pixel_type = frame_info.enPixelType;
-      // cv::Mat dst_image;
-      // const static std::unordered_map<MvGvspPixelType, cv::ColorConversionCodes> type_map = {
-      //   {PixelType_Gvsp_BayerGR8, cv::COLOR_BayerGR2RGB},
-      //   {PixelType_Gvsp_BayerRG8, cv::COLOR_BayerRG2RGB},
-      //   {PixelType_Gvsp_BayerGB8, cv::COLOR_BayerGB2RGB},
-      //   {PixelType_Gvsp_BayerBG8, cv::COLOR_BayerBG2RGB}};
-      // cv::cvtColor(img, dst_image, type_map.at(pixel_type)); Origin code here, usb use this.
-
-      // img = dst_image;
-
       const auto & frame_info = raw.stFrameInfo;
       auto pixel_type = frame_info.enPixelType;
+      bool packed = pixel_type == PixelType_Gvsp_BGR8_Packed || pixel_type == PixelType_Gvsp_RGB8_Packed;
+      const size_t bytes = size_t(frame_info.nWidth) * frame_info.nHeight * (packed ? 3 : 1);
+      if (!raw.pBufAddr || !bytes || frame_info.nFrameLen < bytes) {
+        MV_CC_FreeImageBuffer(handle_, &raw);
+        continue;
+      }
+      cv::Mat img(frame_info.nHeight, frame_info.nWidth, packed ? CV_8UC3 : CV_8UC1, raw.pBufAddr);
       cv::Mat dst_image;
 
       if (pixel_type == PixelType_Gvsp_Mono8) {

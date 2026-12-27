@@ -1,3 +1,21 @@
+# RM27 重装视觉 · Youyeetoo R1
+
+当前入口为 `src/hero.cpp`，使用 RM27 串口协议、海康相机和 YOLOv8 RKNN 模型。默认配置 `configs/hero.yaml` 关闭控制输出和发射建议。板端沿用已有的 `r1-vision-init.service`，本工程不会修改系统频率或 USB 设置。
+
+在 R1 上从仓库根目录构建，默认使用 `~/rm_dev/rknn_env`。若该路径未映射到实际 SDK，在第一条命令追加 `-DSP_RKNN_ROOT=/userdata/rm_dev/rknn_env`。
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j2 --target hero camera_test rm27_protocol_test
+(cd build && ctest --output-on-failure)
+bash scripts/check_board.sh /dev/gimbal
+```
+
+`bash autostart.sh` 自动加载构建时选定的运行库。单独运行测试程序前执行 `source build/r1-env.sh`。默认由 Linux 调度 CPU，按需用 `SP_TASKSET_CORES` 限制核范围。标定和台架验收前保持 `commissioned` 和 `auto_fire` 关闭。
+
+<details>
+<summary>原版 Firefly 哨兵工程资料（历史构建命令、标定值和性能数据不适用于 R1）</summary>
+
 # 26UL_sp_vision_arm
 
 基于同济 SuperPower `sp_vision_25` 改造的 **RoboMaster 2026 哨兵 / 自瞄视觉系统(RK3588)**。  
@@ -244,3 +262,5 @@ python3 scripts/convert_onnx_to_rknn.py \
 ## 五、实测性能参考（RK3588 + `MV-CS016-10GC` `1440×1080`）
 
 - **当前实测（接相机开启 ROS 2 可视化调试）**：**`65 FPS`**（暂无其他模式实测数据）。
+
+</details>
