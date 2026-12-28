@@ -7,10 +7,11 @@ rx_timeout_ms: 50
 max_age_ms: 80
 camera_timeout_ms: 150
 pose_tolerance_ms: 20
-# Symmetric circle grid: verify columns, rows and center spacing (mm).
-pattern_cols: 10
-pattern_rows: 7
-center_distance_mm: 40
+# DFvision Q12-200-15: inner corners and square pitch.
+pattern_type: chessboard
+pattern_cols: 11
+pattern_rows: 8
+center_distance_mm: 15
 camera_name: "hikrobot"
 serial_number: ""
 rotate_180_deg: false
@@ -33,9 +34,9 @@ max_temp_lost_count: 15
 outpost_max_temp_lost_count: 75
 use_kalman: true
 
-# Synthetic intrinsics for a 1440x1080 bench preview only. Replace the whole block.
-camera_matrix: [1440, 0, 720, 0, 1440, 540, 0, 0, 1]
-distort_coeffs: [0, 0, 0, 0, 0]
+# Hikrobot MV-CS016-10UC DA8466261, 1440x1080, 137 views, k3 fixed.
+camera_matrix: [2333.81845, 0, 730.523115, 0, 2334.45611, 530.608123, 0, 0, 1]
+distort_coeffs: [-0.06563829, 0.11190596, -0.00109139, 0.00025149, 0]
 R_gimbal2imubody: [1, 0, 0, 0, 1, 0, 0, 0, 1]
 R_camera2gimbal: [0, 0, 1, -1, 0, 0, 0, -1, 0]
 t_camera2gimbal: [0, 0, 0]

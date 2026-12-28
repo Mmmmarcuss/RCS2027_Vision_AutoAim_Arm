@@ -1,5 +1,12 @@
 # Source from the build directory. Keep SDK discovery local to this process.
 rknn_lib='@SP_RKNN_ROOT@/lib'
 mvs_lib='@PROJECT_SOURCE_DIR@/io/hikrobot/lib/arm64'
-export MVCAM_COMMON_RUNENV="${MVCAM_COMMON_RUNENV:-/opt/MVS/lib}"
+export MVCAM_COMMON_RUNENV="${SP_MVS_ROOT:-@SP_RKNN_ROOT@/../mvs_arm64}/lib"
+if [[ -s "$MVCAM_COMMON_RUNENV/aarch64/libMvCameraControl.so" ]]; then
+  mvs_lib="$MVCAM_COMMON_RUNENV/aarch64"
+  export MVCAM_GENICAM_CLPROTOCOL="$MVCAM_COMMON_RUNENV/CLProtocol"
+  export GENICAM_GENTL64_PATH="$mvs_lib"
+else
+  export MVCAM_COMMON_RUNENV=/opt/MVS/lib
+fi
 export LD_LIBRARY_PATH="$rknn_lib:$mvs_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

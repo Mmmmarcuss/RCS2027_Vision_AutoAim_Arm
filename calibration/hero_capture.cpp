@@ -1,3 +1,4 @@
+#include "pattern.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -34,6 +35,11 @@ int main(int argc,char** argv) {
     if(key!=' ') continue;
     if(!intrinsic && !pose.pose_ok()) {
       std::cerr<<"Missing fresh valid IMU; skipped\n";
+      continue;
+    }
+    std::vector<cv::Point2f> points;
+    if(!find_pattern(img,y,points)) {
+      std::cerr<<"Incomplete calibration pattern; skipped\n";
       continue;
     }
     while(fs::exists(dir/(std::to_string(i)+".jpg"))) ++i;

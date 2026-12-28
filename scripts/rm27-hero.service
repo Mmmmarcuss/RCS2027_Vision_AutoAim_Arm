@@ -6,8 +6,8 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory=%h/RCS2027VisionAutoAimArm
-ExecStart=/usr/bin/bash %h/RCS2027VisionAutoAimArm/autostart.sh
+WorkingDirectory=%h/rm_dev/Marcus_Vision_AutoAim
+ExecStart=/usr/bin/bash %h/rm_dev/Marcus_Vision_AutoAim/autostart.sh
 Restart=on-failure
 RestartPreventExitStatus=73
 RestartSec=3

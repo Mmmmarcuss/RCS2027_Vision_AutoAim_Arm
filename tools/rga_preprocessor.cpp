@@ -88,11 +88,11 @@ bool RgaPreprocessor::ensure_buffers(int src_w, int src_h, int dst_w, int dst_h)
 
   release_buffers();
 
-  const size_t s_bytes = static_cast<size_t>(src_w) * src_h * 3;
-  const size_t d_bytes = static_cast<size_t>(dst_w) * dst_h * 3;
+  src_bytes_ = static_cast<size_t>(src_w) * src_h * 3;
+  dst_bytes_ = static_cast<size_t>(dst_w) * dst_h * 3;
 
-  src_fd_ = alloc_dma_buf(s_bytes, &src_vaddr_);
-  dst_fd_ = alloc_dma_buf(d_bytes, &dst_vaddr_);
+  src_fd_ = alloc_dma_buf(src_bytes_, &src_vaddr_);
+  dst_fd_ = alloc_dma_buf(dst_bytes_, &dst_vaddr_);
   if (src_fd_ < 0 || dst_fd_ < 0) {
     tools::logger()->warn("[RgaPreprocessor] DMA-BUF allocation failed, falling back to OpenCV CPU");
     release_buffers();
@@ -100,10 +100,10 @@ bool RgaPreprocessor::ensure_buffers(int src_w, int src_h, int dst_w, int dst_h)
     return false;
   }
 
-  src_bytes_ = s_bytes;
-  dst_bytes_ = d_bytes;
-  src_handle_ = importbuffer_fd(src_fd_, static_cast<int>(src_bytes_));
-  dst_handle_ = importbuffer_fd(dst_fd_, static_cast<int>(dst_bytes_));
+  im_handle_param_t src{uint32_t(src_w), uint32_t(src_h), RK_FORMAT_BGR_888};
+  im_handle_param_t dst{uint32_t(dst_w), uint32_t(dst_h), RK_FORMAT_RGB_888};
+  src_handle_ = importbuffer_fd(src_fd_, &src);
+  dst_handle_ = importbuffer_fd(dst_fd_, &dst);
   if (!src_handle_ || !dst_handle_) {
     tools::logger()->warn("[RgaPreprocessor] importbuffer_fd failed, falling back to OpenCV CPU");
     release_buffers();
