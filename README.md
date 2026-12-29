@@ -1,6 +1,6 @@
 # RM27 重装视觉 · Youyeetoo R1
 
-当前入口为 `src/hero.cpp`，使用 RM27 串口协议、海康相机和 YOLOv8 RKNN 模型。默认配置 `configs/hero.yaml` 关闭控制输出和发射建议。板端沿用已有的 `r1-vision-init.service`，本工程不会修改系统频率或 USB 设置。
+当前入口为 `src/hero.cpp`，使用 [RM27 串口协议 v1](docs/RM27-protocol.md)、海康相机和 YOLOv8 RKNN 模型。默认配置 `configs/hero.yaml` 关闭控制输出和发射建议。板端沿用已有的 `r1-vision-init.service`，本工程不会修改系统频率或 USB 设置。
 
 在 R1 上从仓库根目录构建，默认使用 `~/rm_dev/rknn_env`。若该路径未映射到实际 SDK，在第一条命令追加 `-DSP_RKNN_ROOT=/userdata/rm_dev/rknn_env`。
 

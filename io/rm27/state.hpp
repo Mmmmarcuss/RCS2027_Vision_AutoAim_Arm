@@ -1,6 +1,7 @@
 #pragma once
 #include "protocol.hpp"
 #include <deque>
+#include <optional>
 #include <mutex>
 #include <algorithm>
 
@@ -21,6 +22,9 @@ class State {
   Settings cfg;
   std::mutex mu;
   std::deque<Feedback> poses;
+  std::optional<uint32_t> last_stamp; // retain across disconnects and local faults
+  uint32_t pose_received=0;
+  bool waiting_for_pose=false; // A status change revoked the previous result.
   uint64_t generation=1;
   uint32_t received=0, captured=0, first_rx=0;
   bool have_image=false, completed=false;
@@ -38,27 +42,47 @@ class State {
   bool fresh(uint32_t now) const {
     return !poses.empty() && now-received<=cfg.rx_ms;
   }
+  static void copy_status(Feedback& dst,const Feedback& src) {
+    dst.mode=src.mode; dst.color=src.color; dst.speed=src.speed;
+    dst.status=src.status; dst.fault=src.fault;
+  }
+  bool pose_fresh(uint32_t now) const {
+    return fresh(now) && poses.back().pose_ok() && now-pose_received<=cfg.rx_ms;
+  }
  public:
   explicit State(Settings s):cfg(s) {}
   void disconnect() { std::lock_guard<std::mutex> lock(mu); invalidate(); }
   bool receive(Feedback f,uint32_t now) {
     std::lock_guard<std::mutex> lock(mu);
     if(!fresh(now)) invalidate();
-    else {
+    const uint32_t dt=f.stamp-last_stamp.value_or(f.stamp);
+    const bool advanced=!last_stamp || (dt>0 && dt<0x80000000u);
+    if(!poses.empty()) {
       auto& old=poses.back();
-      auto step=uint16_t(f.seq-old.seq);
-      auto dt=f.stamp-old.stamp;
+      const auto step=uint16_t(f.seq-old.seq);
       if(!step || step>=32768) return false;
-      if(!dt || dt>=0x80000000u) {
-        // A new sequence with frozen/reversed IMU time must not extend authorization.
+      // A timestamp going backwards, or a repeat of a stale sample, cannot
+      // restore imu_valid. Preserve the speed and control bits.
+      if(!advanced && (dt!=0 || !pose_fresh(now) || !f.pose_ok())) f.status&=Byte(0xfe);
+      const bool changed=f.mode!=old.mode || f.color!=old.color ||
+                         f.usable()!=old.usable() || f.fault!=old.fault ||
+                         f.pose_ok()!=old.pose_ok() ||
+                         ((f.status^old.status)&2);
+      if(!advanced) {
+        // New status, same measurement. Never move the image/IMU time anchor.
+        if(changed) { revoke(); waiting_for_pose=true; }
         old.seq=f.seq;
-        old.status=0;
-        revoke();
-        return false;
+        copy_status(old,f);
+        received=now;
+        return true;
       }
-      if(f.mode!=old.mode || f.color!=old.color || f.pose_ok()!=old.pose_ok() ||
-         f.usable()!=old.usable() || dt>cfg.rx_ms) invalidate();
+      if(changed || waiting_for_pose || (old.pose_ok() && (!pose_fresh(now) || dt>cfg.rx_ms)))
+        invalidate();
     }
+    last_stamp=f.stamp;
+    if(!advanced) f.status&=Byte(0xfe); // reconnect needs a new sample
+    if(f.pose_ok()) pose_received=now;
+    waiting_for_pose=false;
     if(poses.empty()) first_rx=now;
     received=now;
     poses.push_back(f);
@@ -78,17 +102,22 @@ class State {
   Frame begin(uint32_t t,uint32_t now) {
     std::lock_guard<std::mutex> lock(mu);
     Frame frame{{},t,generation};
-    if(!fresh(now) || !poses.back().pose_ok()) return frame;
-    // Anchor the MCU time line to the most recent local receive time.
+    if(!fresh(now)) return frame;
+    const auto& current=poses.back();
+    copy_status(frame.pose,current);
+    frame.pose.status&=Byte(0xfe); // keep other fields when no matching pose is available
+    if(!pose_fresh(now)) return frame;
+    // Anchor the MCU time line to the last new IMU sample arrival.
     // This is approximate and does not remove USB/serial transport latency.
     // A frame captured before the current mode/color transition cannot be reused.
     if(now-t>cfg.max_age_ms || now-t>now-first_rx) return frame;
     uint32_t best=cfg.pose_ms;
     for(auto it=poses.rbegin();it!=poses.rend();++it) {
-      uint32_t sample=received-(poses.back().stamp-it->stamp);
+      uint32_t sample=pose_received-(current.stamp-it->stamp);
       uint32_t d=std::min(sample-t,t-sample);
       if(d<=best && it->pose_ok()) {
         frame.pose=*it;
+        copy_status(frame.pose,current);
         best=d;
         if(!d) break;
       }
@@ -100,7 +129,7 @@ class State {
     if(frame.generation!=generation) return;
     completed=true;
     const auto& f=frame.pose;
-    result={frame.stamp,yaw,pitch,valid && f.usable(),
+    result={frame.stamp,yaw,pitch,valid && !waiting_for_pose && f.usable(),
             advice && f.mode==2 && cfg.allow_advice,Byte(f.pose_ok()?0:Pose)};
   }
   Output snapshot(uint32_t now) {
@@ -109,10 +138,9 @@ class State {
     o.fault|=faults;
     if(!cfg.commissioned) o.fault|=Config;
     if(!have_image || now-captured>cfg.camera_ms) o.fault|=Camera;
-    const auto* current=fresh(now) ? &poses.back() : nullptr;
-    if(!current || !current->pose_ok()) o.fault|=Pose;
+    if(!pose_fresh(now)) o.fault|=Pose;
     if(!completed || now-o.stamp>cfg.max_age_ms) o.fault|=Timeout;
-    if(o.fault || !o.valid || !current || !current->usable()) {
+    if(o.fault || !o.valid || poses.empty() || !poses.back().usable()) {
       o.valid=o.advice=false;
       o.yaw=o.pitch=0;
     }

@@ -82,13 +82,141 @@ int main() {
     CHECK(frozen.snapshot(100).valid);
     auto stale=peer;
     ++stale.seq;
-    CHECK(!frozen.receive(stale,105));
-    frozen.finish(before,2,3,true,false);
-    CHECK(!frozen.snapshot(105).valid && (frozen.snapshot(105).fault&Pose));
+    stale.yaw=99; // a repeat must not overwrite the stored angles
+    stale.status|=8;
+    stale.speed=16;
+    CHECK(frozen.receive(stale,105));
+    CHECK(!frozen.receive(stale,106));
+    auto repeated=frozen.begin(105,106).pose;
+    CHECK(repeated.status==11 && repeated.speed==16 && repeated.yaw==peer.yaw);
+    CHECK(frozen.snapshot(105).valid && !(frozen.snapshot(105).fault&Pose));
+    CHECK(!frozen.begin(121,121).pose.pose_ok()); // 21ms from sample, not 16ms
+    ++stale.seq;
+    CHECK(frozen.receive(stale,150));
+    CHECK(frozen.snapshot(150).valid);
+    auto expired=encode(0,frozen.snapshot(151));
+    CHECK(expired[22]==Pose && !expired[20] && !expired[21]);
+    CHECK(!u32(&expired[12]) && !u32(&expired[16]));
+    CHECK(frozen.begin(151,151).pose.mode==peer.mode);
+    CHECK(!frozen.begin(151,151).pose.pose_ok());
     ++stale.seq;
     stale.stamp+=10;
-    CHECK(frozen.receive(stale,110));
-    CHECK(!frozen.snapshot(110).valid && !frozen.begin(100,110).pose.usable());
+    stale.yaw=peer.yaw; // stationary, but fresh
+    CHECK(frozen.receive(stale,155));
+    frozen.finish(before,2,3,true,false);
+    CHECK(!frozen.snapshot(155).valid && !frozen.begin(100,155).pose.usable());
+    frozen.capture(155);
+    frozen.finish(frozen.begin(155,155),2,3,true,false);
+    CHECK(frozen.snapshot(155).valid);
+  }
+  // Withdraw authorization immediately, even with a repeated sample timestamp.
+  for(int i=0;i<6;++i) {
+    State x(cfg);
+    CHECK(x.receive(peer,100));
+    x.capture(100);
+    auto old=x.begin(100,100);
+    x.finish(old,1,2,true,false);
+    CHECK(x.snapshot(100).valid);
+    auto update=peer;
+    ++update.seq;
+    if(i==0) update.mode=0;
+    if(i==1) update.color=1;
+    if(i==2) update.status=1;
+    if(i==3) update.status=2;
+    if(i==4) update.fault=2;
+    if(i==5) update.fault=8;
+    CHECK(x.receive(update,105));
+    auto state=x.begin(105,105).pose;
+    CHECK(state.mode==update.mode && state.color==update.color && state.fault==update.fault);
+    x.finish(old,1,2,true,false);
+    CHECK(!x.snapshot(105).valid);
+    auto switched=x.begin(105,105);
+    x.finish(switched,1,2,true,false);
+    CHECK(!x.snapshot(105).valid);
+    CHECK(bool(x.snapshot(105).fault&Pose)==(i==3 || i==5));
+    auto restore=peer;
+    restore.seq+=2;
+    CHECK(x.receive(restore,110));
+    x.finish(x.begin(110,110),1,2,true,false);
+    CHECK(!x.snapshot(110).valid);
+    ++restore.seq;
+    restore.stamp+=15;
+    CHECK(x.receive(restore,115));
+    CHECK(x.begin(115,115).pose.usable() && !x.snapshot(115).valid);
+  }
+  {
+    // Stationary IMU at 100 Hz, status at 200 Hz, both counters roll over.
+    State x(cfg);
+    auto a=peer;
+    a.seq=65534;
+    a.stamp=0xfffffffau;
+    for(uint32_t i=0;i<40;++i) {
+      const uint32_t now=0xfffffff0u+5*i;
+      if(i && i%2==0) a.stamp+=10;
+      CHECK(x.receive(a,now));
+      x.capture(now);
+      auto image=x.begin(now,now);
+      CHECK(image.pose.usable() && image.pose.stamp==a.stamp);
+      x.finish(image,1,2,true,false);
+      CHECK(x.snapshot(now).valid);
+      ++a.seq;
+    }
+  }
+  {
+    Settings short_imu=cfg;
+    short_imu.rx_ms=12;
+    State x(short_imu);
+    auto a=peer;
+    CHECK(x.receive(a,100));
+    ++a.seq;
+    CHECK(x.receive(a,110));
+    CHECK(x.begin(112,112).pose.pose_ok());
+    CHECK(!x.begin(113,113).pose.pose_ok());
+    CHECK(!x.receive(a,114)); // link alive even though pose expired
+    ++a.seq;
+    --a.stamp;
+    CHECK(x.receive(a,115) && !x.begin(115,115).pose.pose_ok());
+    ++a.seq;
+    ++a.stamp;
+    CHECK(x.receive(a,116) && !x.begin(116,116).pose.pose_ok());
+    ++a.seq;
+    ++a.stamp;
+    CHECK(x.receive(a,117) && x.begin(117,117).pose.pose_ok());
+    x.disconnect();
+    ++a.seq;
+    CHECK(x.receive(a,118) && !x.begin(118,118).pose.pose_ok());
+  }
+  {
+    State x(cfg);
+    auto a=peer;
+    CHECK(x.receive(a,100));
+    ++a.seq; a.stamp+=5;
+    CHECK(x.receive(a,105));
+    ++a.seq; a.mode=0; a.color=1;
+    CHECK(x.receive(a,110));
+    auto old=x.begin(100,110);
+    CHECK(old.pose.seq==peer.seq && old.pose.mode==0 && old.pose.color==1);
+    ++a.seq; a.status=10;
+    CHECK(x.receive(a,115));
+    auto invalid=x.begin(115,115);
+    CHECK(invalid.pose.status==10 && !invalid.pose.pose_ok());
+    ++a.seq;
+    CHECK(x.receive(a,120));
+    CHECK(x.begin(120,120).generation==invalid.generation);
+  }
+  {
+    Settings short_link=cfg;
+    short_link.rx_ms=10;
+    State x(short_link);
+    auto a=peer;
+    CHECK(x.receive(a,100));
+    CHECK(!x.receive(a,108));
+    CHECK(!x.begin(111,111).pose.pose_ok());
+    a.seq=0; a.stamp=0;
+    CHECK(x.receive(a,112) && !x.begin(112,112).pose.pose_ok());
+    ++a.seq;
+    ++a.stamp;
+    CHECK(x.receive(a,117) && x.begin(117,117).pose.pose_ok());
   }
   State s(cfg);
   CHECK(s.snapshot(10).fault==(Camera|Pose|Timeout));
