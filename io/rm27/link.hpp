@@ -15,6 +15,7 @@ inline uint32_t ms(Clock::time_point point=Clock::now()) {
 class Link {
   State& state;
   std::string port;
+  bool write_only=false;
   std::atomic<bool> quit{false};
   std::atomic<uint64_t> rx{0}, tx{0};
   std::thread worker;
@@ -22,7 +23,10 @@ class Link {
  public:
   uint64_t received() const { return rx.load(); }
   uint64_t sent() const { return tx.load(); }
-  Link(State& s,const std::string& device):state(s),port(device) {
+  // write_only: transmit vision frames only; never read or flush the UART, so a
+  // shared acquisition service (desktop_feed) can keep reading the downlink RX.
+  Link(State& s,const std::string& device,bool write_only=false)
+    :state(s),port(device),write_only(write_only) {
     if(!port.empty()) worker=std::thread(&Link::loop,this);
   }
   ~Link() {

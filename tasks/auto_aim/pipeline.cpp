@@ -125,7 +125,6 @@ AutoAimPipeline::AutoAimPipeline(
   const std::string & config_path, const std::string & profile_name, PipelineHooks hooks)
 : config_path_(config_path),
   hooks_(std::move(hooks)),
-  camera_(config_path),
   solver_(config_path),
   tracker_(config_path, solver_),
   aimer_(config_path),
@@ -137,6 +136,11 @@ AutoAimPipeline::AutoAimPipeline(
     }))
 {
   auto yaml = YAML::LoadFile(config_path_);
+
+  // 共享采集 feed 模式：不打开内部相机，由外部 get_image 钩子提供图像。
+  const bool use_shared_feed =
+    yaml["use_shared_feed"] ? yaml["use_shared_feed"].as<bool>() : false;
+  if (!use_shared_feed) camera_ = std::make_unique<io::Camera>(config_path);
 
   if (yaml["enable_ros2_image_publish"]) {
     enable_viz_ = yaml["enable_ros2_image_publish"].as<bool>();
@@ -325,7 +329,13 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
       cv::Mat cap_img;
       std::chrono::steady_clock::time_point cap_ts;
       while (!exiter.exit() && !stop_requested_.load()) {
-        camera_.read(cap_img, cap_ts);
+        if (hooks_.get_image) {
+          if (!hooks_.get_image(cap_img, cap_ts)) cap_img.release();
+        } else if (camera_) {
+          camera_->read(cap_img, cap_ts);
+        } else {
+          break;
+        }
         if (cap_img.empty()) {
           if (hooks_.on_no_camera_frame) hooks_.on_no_camera_frame();
           continue;
@@ -374,7 +384,11 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
       }
     } else {
       tools::ProfileScope scope(profile_log_, "camera.read");
-      camera_.read(img, timestamp);
+      if (hooks_.get_image) {
+        if (!hooks_.get_image(img, timestamp)) img.release();
+      } else if (camera_) {
+        camera_->read(img, timestamp);
+      }
       if (!img.empty() && hooks_.accept_image && !hooks_.accept_image(img, timestamp)) continue;
     }
 
@@ -450,7 +464,7 @@ void AutoAimPipeline::run(tools::Exiter & exiter)
       const double bullet_speed = hooks_.get_bullet_speed ? hooks_.get_bullet_speed() : 0.0;
       const io::ShootMode shoot_mode =
         hooks_.get_shoot_mode ? hooks_.get_shoot_mode() : io::ShootMode::left_shoot;
-      command = aimer_.aim(targets, timestamp, bullet_speed, shoot_mode);
+      command = aimer_.aim(targets, timestamp, bullet_speed, shoot_mode, true, solver_.muzzle_world());
     }
 
     const auto requested_pitch = command.pitch;

@@ -11,26 +11,29 @@ void Link::loop() {
     try {
       serial::Serial uart(port,460800,serial::Timeout::simpleTimeout(3),serial::eightbits,
                           serial::parity_none,serial::stopbits_one,serial::flowcontrol_none);
-      uart.flushInput();
+      if(!write_only) uart.flushInput();
       Parser parser;
       std::array<Byte,512> buf{};
       auto next=Clock::now(), report=next;
       uint64_t rejected=0;
       Byte last_status=0;
-      std::clog<<"RM27 UART connected: "<<port<<"\n";
+      std::clog<<"RM27 UART connected: "<<port<<(write_only?" (write-only)":"")<<"\n";
       while(!quit) {
-        const auto count=uart.available();
-        if(count>1024) {
-          // Never assign a fresh local timestamp to a long serial backlog.
-          uart.flushInput();
-          parser=Parser{};
-          state.disconnect();
-        } else if(count) {
-          auto n=uart.read(buf.data(),std::min(count,buf.size()));
-          parser.feed(buf.data(),n,[&](Feedback f) {
-            if(state.receive(f,ms())) { ++rx; last_status=f.status; }
-            else ++rejected;
-          });
+        size_t count=0;
+        if(!write_only) {
+          count=uart.available();
+          if(count>1024) {
+            // Never assign a fresh local timestamp to a long serial backlog.
+            uart.flushInput();
+            parser=Parser{};
+            state.disconnect();
+          } else if(count) {
+            auto n=uart.read(buf.data(),std::min(count,buf.size()));
+            parser.feed(buf.data(),n,[&](Feedback f) {
+              if(state.receive(f,ms())) { ++rx; last_status=f.status; }
+              else ++rejected;
+            });
+          }
         }
         auto now=Clock::now();
         if(now>=next) {
@@ -48,7 +51,7 @@ void Link::loop() {
             report=now+5s;
           }
         }
-        if(!count) std::this_thread::sleep_for(1ms);
+        if(write_only || !count) std::this_thread::sleep_for(1ms);
       }
       auto idle=state.snapshot(ms());
       idle.valid=idle.advice=false;

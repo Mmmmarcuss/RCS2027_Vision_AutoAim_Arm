@@ -9,6 +9,7 @@ public:
   Exiter();
 
   bool exit() const;
+  void request_exit();
 };
 
 }  // namespace tools

@@ -77,6 +77,9 @@ struct PipelineHooks
   // 相机连续空帧时的回调
   std::function<void()> on_no_camera_frame;
 
+  // 外部图像源（共享相机采集 feed）。设置后替代内部相机，返回 false 表示空帧。
+  std::function<bool(cv::Mat &, std::chrono::steady_clock::time_point &)> get_image;
+
   // 可视化叠加文本使用的颜色状态标签（可选）
   std::function<std::pair<std::string, std::string>()> get_color_labels;
 
@@ -158,8 +161,8 @@ private:
   double last_pitch_cmd_{0.0};
   int pitch_guard_log_counter_{0};
 
-  // 核心硬件与算法组件
-  io::Camera camera_;
+  // 核心硬件与算法组件（相机在共享 feed 模式下不构造，保持独占硬件不被占用）
+  std::unique_ptr<io::Camera> camera_;
   std::unique_ptr<YOLO> yolo_;
   std::unique_ptr<multithread::MultiThreadDetector> mt_detector_;
   Solver solver_;

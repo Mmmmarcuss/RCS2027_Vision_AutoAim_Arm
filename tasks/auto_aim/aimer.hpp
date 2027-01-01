@@ -30,11 +30,12 @@ public:
   }
   io::Command aim(
     std::list<Target> targets, std::chrono::steady_clock::time_point timestamp, double bullet_speed,
-    bool to_now = true);
+    bool to_now = true, const Eigen::Vector3d & muzzle_world = Eigen::Vector3d::Zero());
 
   io::Command aim(
     std::list<Target> targets, std::chrono::steady_clock::time_point timestamp, double bullet_speed,
-    io::ShootMode shoot_mode, bool to_now = true);
+    io::ShootMode shoot_mode, bool to_now = true,
+    const Eigen::Vector3d & muzzle_world = Eigen::Vector3d::Zero());
 
 private:
   bool strict_feedback_{false};

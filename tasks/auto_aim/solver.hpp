@@ -15,6 +15,8 @@ public:
   explicit Solver(const std::string & config_path);
 
   Eigen::Matrix3d R_gimbal2world() const;
+  /// 炮口（出膛点）在世界坐标系中的当前位置，弹道起点应使用它。
+  Eigen::Vector3d muzzle_world() const;
 
   void set_R_gimbal2world(const Eigen::Quaterniond & q);
 
@@ -36,6 +38,7 @@ private:
   Eigen::Matrix3d R_gimbal2world_;
   double yaw_to_pitch_x_m_;
   Eigen::Vector3d t_gimbal2world_;
+  Eigen::Vector3d t_gimbal2muzzle_;
 
   Eigen::Vector3d world_to_camera(const Eigen::Vector3d & point) const;
   void optimize_yaw(Armor & armor) const;

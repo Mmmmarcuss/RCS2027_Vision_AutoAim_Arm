@@ -39,6 +39,13 @@ Solver::Solver(const std::string & config_path) : R_gimbal2world_(Eigen::Matrix3
   yaw_to_pitch_x_m_ = yaml["yaw_to_pitch_x_m"] ? yaml["yaw_to_pitch_x_m"].as<double>() : 0.0;
   if (!std::isfinite(yaw_to_pitch_x_m_)) throw std::runtime_error("invalid yaw_to_pitch_x_m");
   t_gimbal2world_ = Eigen::Vector3d(yaw_to_pitch_x_m_, 0, 0);
+  t_gimbal2muzzle_ = Eigen::Vector3d::Zero();
+  if (yaml["t_gimbal2muzzle"]) {
+    auto t_gimbal2muzzle_data = yaml["t_gimbal2muzzle"].as<std::vector<double>>();
+    if (t_gimbal2muzzle_data.size() != 3) throw std::runtime_error("t_gimbal2muzzle must have 3 elements");
+    t_gimbal2muzzle_ = Eigen::Vector3d(t_gimbal2muzzle_data.data());
+    if (!t_gimbal2muzzle_.allFinite()) throw std::runtime_error("invalid t_gimbal2muzzle");
+  }
 
   auto camera_matrix_data = yaml["camera_matrix"].as<std::vector<double>>();
   auto distort_coeffs_data = yaml["distort_coeffs"].as<std::vector<double>>();
@@ -57,6 +64,12 @@ void Solver::set_R_gimbal2world(const Eigen::Quaterniond & q)
   // 世界原点在 Yaw 轴上，和 Pitch 轴等高。两轴之间的偏移只随 Yaw 旋转。
   const double yaw = std::atan2(R_gimbal2world_(1, 0), R_gimbal2world_(0, 0));
   t_gimbal2world_ = yaw_to_pitch_x_m_ * Eigen::Vector3d(std::cos(yaw), std::sin(yaw), 0);
+}
+
+Eigen::Vector3d Solver::muzzle_world() const
+{
+  // 炮口刚性固定在俯仰件上，其 gimbal 系偏移为常量；世界位置随 yaw/pitch 实时变化。
+  return R_gimbal2world_ * t_gimbal2muzzle_ + t_gimbal2world_;
 }
 
 Eigen::Vector3d Solver::world_to_camera(const Eigen::Vector3d & point) const

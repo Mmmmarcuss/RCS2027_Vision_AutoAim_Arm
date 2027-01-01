@@ -1,5 +1,6 @@
 #include "io/rm27/link.hpp"
 #include "io/rm27/rotation.hpp"
+#include "calibration/desktop_feed.hpp"
 #include "tasks/auto_aim/pipeline.hpp"
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
@@ -82,9 +83,11 @@ int run(const std::string& path) {
   YAML::Node y;
   Settings cfg;
   std::string port;
+  bool use_shared=false;
   try {
     y=YAML::LoadFile(path);
     port=y["com_port"].as<std::string>();
+    use_shared=y["use_shared_feed"] ? y["use_shared_feed"].as<bool>() : false;
     cfg=settings(y);
     if(y["enable_viz"].as<bool>() && !std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
       throw std::runtime_error("enable_viz requires a desktop");
@@ -100,11 +103,21 @@ int run(const std::string& path) {
   auto log=tools::logger();
   if(!cfg.commissioned) log->warn("Bench mode: all command outputs inhibited");
   State state(cfg);
-  Link link(state,port);
+  std::unique_ptr<desktop::Reader> reader;
+  if(use_shared) reader=std::make_unique<desktop::Reader>(true);  // image + paired pose
+  Link link(state,port,use_shared);  // write-only when sharing the feed's serial RX
   Frame frame;
   bool reset=false;
   std::atomic<unsigned> captures{0};
   auto_aim::PipelineHooks hooks;
+  if(use_shared) {
+    hooks.get_image=[&](cv::Mat& image,Clock::time_point& t) {
+      reader->read(image,t);
+      if(!image.empty() && reader->pose.status)
+        state.receive(reader->pose,ms(t));
+      return !image.empty();
+    };
+  }
   hooks.accept_image=[&](const cv::Mat& image,Clock::time_point t) {
     bool wrong=image.cols!=1440 || image.rows!=1080;
     state.fault(Config,wrong);
@@ -159,7 +172,8 @@ int run(const std::string& path) {
         {10,overlay.rows-40},{0,255,255},0.65);
       if(!img.empty()) cv::imshow("RM27 raw",img);
       cv::imshow("RM27",overlay);
-      cv::waitKey(1);
+      int key=cv::waitKey(1);
+      if(key==27 || key=='q' || key=='Q') exiter.request_exit();
     };
   }
   try {

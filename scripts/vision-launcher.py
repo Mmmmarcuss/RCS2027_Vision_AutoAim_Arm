@@ -1,8 +1,11 @@
-"""R1 desktop manager for the read-only preview."""
+"""R1 desktop manager for vision preview and auto-aim control."""
 import os
 import sys
 from pathlib import Path
 import subprocess
+import socket
+import threading
+import time
 import gi
 gi.require_version("Gtk","3.0")
 from gi.repository import Gtk, GLib, Gio
@@ -13,15 +16,52 @@ login=base/"autostart/rm27-vision-view.desktop"
 setting=base/"rm27/vision-view-mode"
 log=root/"build/vision-view.log"
 
+MODES=("detect","track","full")
+
+def monitor(app):
+    bus=f"/dev/shm/rm27-{os.getuid()}/bus"
+    while not app.done.is_set():
+        try:
+            with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as feed:
+                feed.settimeout(1)
+                feed.connect(bus)
+                feed.sendall(b"I")
+                if feed.recv(1)!=b"1":
+                    raise OSError("handshake")
+                feed.settimeout(None)
+                with subprocess.Popen([root/"build/imu_monitor","--stdin"],stdin=feed,
+                                      stdout=subprocess.PIPE,text=True) as proc:
+                    app.reader=proc
+                    try:
+                        app.sample=None
+                        stamp=seq=None
+                        changed=0
+                        for line in proc.stdout:
+                            if app.done.is_set(): break
+                            if line.startswith("#"): continue
+                            row=line.split(",")
+                            if row[4]==seq: continue
+                            seq=row[4]
+                            now=time.monotonic()
+                            if stamp!=row[6]:
+                                stamp,changed=row[6],now
+                            app.sample=(now,changed,row[16]=="1",int(row[14])&4)
+                    finally:
+                        proc.terminate()
+                        app.reader=None
+        except (OSError,ValueError,IndexError):
+            pass
+        if app.done.wait(1): break
+
 def save(mode, enabled):
-    if mode not in ("detect","track"):
+    if mode not in MODES:
         raise ValueError(mode)
     setting.parent.mkdir(parents=True,exist_ok=True)
     setting.write_text(mode)
     if enabled:
         login.parent.mkdir(parents=True,exist_ok=True)
         tmp=login.with_suffix(".tmp")
-        tmp.write_text("[Desktop Entry]\nType=Application\nName=RM27 只读视觉预览\n"
+        tmp.write_text("[Desktop Entry]\nType=Application\nName=RM27 视觉自瞄\n"
                        f'Exec=bash "{root}/scripts/vision-r1.sh" --login\nTerminal=false\n')
         tmp.replace(login)
     else:
@@ -31,6 +71,8 @@ if "--test" in sys.argv:
     assert os.environ.get("XDG_CONFIG_HOME","").startswith("/tmp/")
     save("track",True)
     assert "--login" in login.read_text() and setting.read_text()=="track"
+    save("full",True)
+    assert setting.read_text()=="full"
     save("detect",False)
     assert not login.exists()
     print("login settings passed")
@@ -46,29 +88,40 @@ class Launcher(Gtk.Application):
             self.win.present()
             return
         self.win=Gtk.ApplicationWindow(application=self,title="启动自瞄")
-        self.win.set_default_size(400,325)
+        self.win.set_default_size(430,380)
         self.win.set_border_width(22)
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         self.win.add(box)
         title=Gtk.Label(xalign=0)
-        title.set_markup("<big><b>视觉预览</b></big>    ·    只读")
+        title.set_markup("<big><b>启动自瞄</b></big>    ·    视觉控制")
         box.add(title)
-        self.detect=Gtk.RadioButton.new_with_label_from_widget(None,"仅检测")
-        self.track=Gtk.RadioButton.new_with_label_from_widget(self.detect,"检测 + 跟踪（画面编号）")
-        self.track.set_active(setting.exists() and setting.read_text().strip()=="track")
-        for r in (self.detect,self.track): box.add(r)
-        box.add(Gtk.Label(label="开启自瞄    ·    不可用，未连接云台控制",xalign=0))
+        saved=setting.read_text().strip() if setting.exists() else "detect"
+        self.detect=Gtk.RadioButton.new_with_label_from_widget(None,"仅检测（只读预览，不发包）")
+        self.track=Gtk.RadioButton.new_with_label_from_widget(self.detect,"检测 + 跟踪（发包，不开火）")
+        self.full=Gtk.RadioButton.new_with_label_from_widget(self.detect,"完整控制（发包，开火建议 0/1）")
+        for r,mode in ((self.detect,"detect"),(self.track,"track"),(self.full,"full")):
+            r.set_active(saved==mode)
+        for r in (self.detect,self.track,self.full): box.add(r)
+        box.add(Gtk.Label(label="仅检测为只读预览；检测+跟踪与完整控制会向主控发包",xalign=0))
+        self.serial=Gtk.Label(xalign=0)
+        self.serial.set_line_wrap(True)
+        box.add(self.serial)
+        self.done=threading.Event()
+        self.sample=self.reader=None
+        threading.Thread(target=monitor,args=(self,),daemon=True).start()
+        self.check_serial()
+        GLib.timeout_add(250,self.check_serial)
         box.add(Gtk.Separator())
-        self.auto=Gtk.CheckButton(label="开机自启动（登录桌面后启动所选预览）")
+        self.auto=Gtk.CheckButton(label="开机自启动（登录桌面后启动所选模式）")
         self.auto.set_active(login.is_file())
         box.add(self.auto)
-        self.status=Gtk.Label(label="按 Q 或 Esc 退出预览",xalign=0)
+        self.status=Gtk.Label(label="仅检测预览按 Q/Esc 退出；自瞄模式点击“停止”结束",xalign=0)
         self.status.set_line_wrap(True)
         box.add(self.status)
         row=Gtk.Box(spacing=12)
         self.options=Gtk.Button(label="保存设置")
         self.options.connect("clicked",self.persist)
-        self.action=Gtk.Button(label="启动预览")
+        self.action=Gtk.Button(label="启动")
         self.action.get_style_context().add_class("suggested-action")
         self.action.connect("clicked",self.toggle)
         for b in (self.options,self.action):row.pack_start(b,True,True,0)
@@ -79,11 +132,31 @@ class Launcher(Gtk.Application):
             self.toggle()
             self.win.iconify()
 
+    def check_serial(self,*_):
+        ports=sorted(str(p) for pattern in ("ttyUSB*", "ttyACM*")
+                     for p in Path("/dev").glob(pattern) if p.is_char_device())
+        sample=self.sample
+        now=time.monotonic()
+        if sample and now-sample[0]<0.5:
+            pose="无效" if not sample[2] else ("更新中" if now-sample[1]<0.5 else "时间戳停滞")
+            msg="主控收包正常 · IMU "+pose
+            if sample[3]: msg+="\n主控报告视觉通信超时（0x04）"
+        elif not ports:
+            msg="未发现 USB 串口"
+        elif self.reader is None:
+            msg="已发现串口 · 等待共享采集服务"
+        else:
+            msg="已发现串口 · 暂无新主控帧"
+        self.serial.set_text(msg)
+        return True
+
     def persist(self,*_):
         try:
-            self.mode="track" if self.track.get_active() else "detect"
+            if self.full.get_active(): self.mode="full"
+            elif self.track.get_active(): self.mode="track"
+            else: self.mode="detect"
             save(self.mode,self.auto.get_active())
-            self.status.set_text("已保存，下次登录自动启动预览" if self.auto.get_active() else "已保存，自动启动已关闭")
+            self.status.set_text("已保存，下次登录自动启动所选模式" if self.auto.get_active() else "已保存，自动启动已关闭")
             return True
         except OSError as e:
             self.status.set_text(str(e))
@@ -101,22 +174,26 @@ class Launcher(Gtk.Application):
         except OSError as e:
             self.status.set_text(str(e))
             return
-        self.action.set_label("停止预览")
-        for r in (self.detect,self.track):r.set_sensitive(False)
-        self.status.set_text("预览进程已启动，等待共享相机画面")
+        self.action.set_label("停止")
+        for r in (self.detect,self.track,self.full):r.set_sensitive(False)
+        self.status.set_text("自瞄已启动，向下位机发包" if self.mode in ("track","full")
+                             else "预览进程已启动，等待共享相机画面")
         GLib.timeout_add(400,self.watch)
 
     def watch(self):
         code=self.proc.poll()
         if code is None:return True
         self.proc=None
-        self.action.set_label("启动预览")
-        for r in (self.detect,self.track):r.set_sensitive(True)
-        self.status.set_text("预览已停止" if code in (0,-15) else "启动失败，请查看 build/vision-view.log")
+        self.action.set_label("启动")
+        for r in (self.detect,self.track,self.full):r.set_sensitive(True)
+        self.status.set_text("已停止" if code in (0,-15) else "启动失败，请查看 build/vision-view.log")
         self.win.present()
         return False
 
     def close(self,*_):
+        self.done.set()
+        reader=self.reader
+        if reader is not None: reader.terminate()
         if self.proc:self.proc.terminate()
         return False
 

@@ -32,7 +32,7 @@ Aimer::Aimer(const std::string & config_path)
 
 io::Command Aimer::aim(
   std::list<Target> targets, std::chrono::steady_clock::time_point timestamp, double bullet_speed,
-  bool to_now)
+  bool to_now, const Eigen::Vector3d & muzzle_world)
 {
   if (targets.empty()) return {false, false, 0, 0};
   auto target = targets.front();
@@ -69,7 +69,8 @@ io::Command Aimer::aim(
     return {false, false, 0, 0};
   }
 
-  Eigen::Vector3d xyz0 = aim_point0.xyza.head(3);
+  // 弹道起点从世界原点（Yaw 轴）移到炮口：先减炮口的世界位置。
+  Eigen::Vector3d xyz0 = aim_point0.xyza.head(3) - muzzle_world;
   auto d0 = std::sqrt(xyz0[0] * xyz0[0] + xyz0[1] * xyz0[1]);
   tools::Trajectory trajectory0(bullet_speed, d0, xyz0[2]);
   if (trajectory0.unsolvable) {
@@ -97,8 +98,8 @@ io::Command Aimer::aim(
       return {false, false, 0, 0};
     }
 
-    // 计算新弹道
-    Eigen::Vector3d xyz = aim_point.xyza.head(3);
+    // 计算新弹道（同样相对炮口）
+    Eigen::Vector3d xyz = aim_point.xyza.head(3) - muzzle_world;
     double d = std::sqrt(xyz.x() * xyz.x() + xyz.y() * xyz.y());
     current_traj = tools::Trajectory(bullet_speed, d, xyz.z());
 
@@ -119,8 +120,8 @@ io::Command Aimer::aim(
     prev_fly_time = current_traj.fly_time;
   }
 
-  // 计算最终角度
-  Eigen::Vector3d final_xyz = debug_aim_point.xyza.head(3);
+  // 计算最终角度（同样相对炮口）
+  Eigen::Vector3d final_xyz = debug_aim_point.xyza.head(3) - muzzle_world;
   double raw_yaw = std::atan2(final_xyz.y(), final_xyz.x());
   // 视差补偿：相机偏移导致的角度误差
   // double d = std::sqrt(final_xyz.x() * final_xyz.x() + final_xyz.y() * final_xyz.y());
@@ -132,7 +133,7 @@ io::Command Aimer::aim(
 
 io::Command Aimer::aim(
   std::list<Target> targets, std::chrono::steady_clock::time_point timestamp, double bullet_speed,
-  io::ShootMode shoot_mode, bool to_now)
+  io::ShootMode shoot_mode, bool to_now, const Eigen::Vector3d & muzzle_world)
 {
   double yaw_offset;
   if (shoot_mode == io::left_shoot && left_yaw_offset_.has_value()) {
@@ -143,7 +144,7 @@ io::Command Aimer::aim(
     yaw_offset = yaw_offset_;
   }
 
-  auto command = aim(targets, timestamp, bullet_speed, to_now);
+  auto command = aim(targets, timestamp, bullet_speed, to_now, muzzle_world);
   command.yaw = command.yaw - yaw_offset_ + yaw_offset;
 
   return command;
