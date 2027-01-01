@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=相机外参标定
+Icon=camera-photo
+Exec=bash /userdata/rm_dev/Marcus_Vision_AutoAim/scripts/handeye-r1.sh
+Terminal=false
+StartupNotify=false

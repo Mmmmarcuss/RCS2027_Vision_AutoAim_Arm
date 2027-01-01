@@ -34,7 +34,10 @@ private:
   Eigen::Matrix3d R_camera2gimbal_;
   Eigen::Vector3d t_camera2gimbal_;
   Eigen::Matrix3d R_gimbal2world_;
+  double yaw_to_pitch_x_m_;
+  Eigen::Vector3d t_gimbal2world_;
 
+  Eigen::Vector3d world_to_camera(const Eigen::Vector3d & point) const;
   void optimize_yaw(Armor & armor) const;
 
   double armor_reprojection_error(const Armor & armor, double yaw, const double & inclined) const;

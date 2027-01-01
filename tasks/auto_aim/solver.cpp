@@ -2,6 +2,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "tools/logger.hpp"
@@ -34,6 +36,9 @@ Solver::Solver(const std::string & config_path) : R_gimbal2world_(Eigen::Matrix3
   R_gimbal2imubody_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
   R_camera2gimbal_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_camera2gimbal_data.data());
   t_camera2gimbal_ = Eigen::Matrix<double, 3, 1>(t_camera2gimbal_data.data());
+  yaw_to_pitch_x_m_ = yaml["yaw_to_pitch_x_m"] ? yaml["yaw_to_pitch_x_m"].as<double>() : 0.0;
+  if (!std::isfinite(yaw_to_pitch_x_m_)) throw std::runtime_error("invalid yaw_to_pitch_x_m");
+  t_gimbal2world_ = Eigen::Vector3d(yaw_to_pitch_x_m_, 0, 0);
 
   auto camera_matrix_data = yaml["camera_matrix"].as<std::vector<double>>();
   auto distort_coeffs_data = yaml["distort_coeffs"].as<std::vector<double>>();
@@ -49,6 +54,15 @@ void Solver::set_R_gimbal2world(const Eigen::Quaterniond & q)
 {
   Eigen::Matrix3d R_imubody2imuabs = q.toRotationMatrix();
   R_gimbal2world_ = R_gimbal2imubody_.transpose() * R_imubody2imuabs * R_gimbal2imubody_;
+  // 世界原点在 Yaw 轴上，和 Pitch 轴等高。两轴之间的偏移只随 Yaw 旋转。
+  const double yaw = std::atan2(R_gimbal2world_(1, 0), R_gimbal2world_(0, 0));
+  t_gimbal2world_ = yaw_to_pitch_x_m_ * Eigen::Vector3d(std::cos(yaw), std::sin(yaw), 0);
+}
+
+Eigen::Vector3d Solver::world_to_camera(const Eigen::Vector3d & point) const
+{
+  const Eigen::Vector3d local = R_gimbal2world_.transpose() * (point - t_gimbal2world_);
+  return R_camera2gimbal_.transpose() * (local - t_camera2gimbal_);
 }
 
 //solvePnP（获得姿态）
@@ -65,7 +79,7 @@ void Solver::solve(Armor & armor) const
   Eigen::Vector3d xyz_in_camera;
   cv::cv2eigen(tvec, xyz_in_camera);
   armor.xyz_in_gimbal = R_camera2gimbal_ * xyz_in_camera + t_camera2gimbal_;
-  armor.xyz_in_world = R_gimbal2world_ * armor.xyz_in_gimbal;
+  armor.xyz_in_world = R_gimbal2world_ * armor.xyz_in_gimbal + t_gimbal2world_;
 
   cv::Mat rmat;
   cv::Rodrigues(rvec, rmat);
@@ -109,8 +123,7 @@ std::vector<cv::Point2f> Solver::reproject_armor(
   const Eigen::Vector3d & t_armor2world = xyz_in_world;
   Eigen::Matrix3d R_armor2camera =
     R_camera2gimbal_.transpose() * R_gimbal2world_.transpose() * R_armor2world;
-  Eigen::Vector3d t_armor2camera =
-    R_camera2gimbal_.transpose() * (R_gimbal2world_.transpose() * t_armor2world - t_camera2gimbal_);
+  Eigen::Vector3d t_armor2camera = world_to_camera(t_armor2world);
 
   // get rvec tvec
   cv::Vec3d rvec;
@@ -140,7 +153,7 @@ double Solver::oupost_reprojection_error(Armor armor, const double & pitch)
   Eigen::Vector3d xyz_in_camera;
   cv::cv2eigen(tvec, xyz_in_camera);
   armor.xyz_in_gimbal = R_camera2gimbal_ * xyz_in_camera + t_camera2gimbal_;
-  armor.xyz_in_world = R_gimbal2world_ * armor.xyz_in_gimbal;
+  armor.xyz_in_world = R_gimbal2world_ * armor.xyz_in_gimbal + t_gimbal2world_;
 
   cv::Mat rmat;
   cv::Rodrigues(rvec, rmat);
@@ -174,8 +187,7 @@ double Solver::oupost_reprojection_error(Armor armor, const double & pitch)
   const Eigen::Vector3d & t_armor2world = xyz_in_world;
   Eigen::Matrix3d _R_armor2camera =
     R_camera2gimbal_.transpose() * R_gimbal2world_.transpose() * _R_armor2world;
-  Eigen::Vector3d t_armor2camera =
-    R_camera2gimbal_.transpose() * (R_gimbal2world_.transpose() * t_armor2world - t_camera2gimbal_);
+  Eigen::Vector3d t_armor2camera = world_to_camera(t_armor2world);
 
   // get rvec tvec
   cv::Vec3d _rvec;
@@ -266,7 +278,7 @@ double Solver::armor_reprojection_error(
 std::vector<cv::Point2f> Solver::world2pixel(const std::vector<cv::Point3f> & worldPoints)
 {
   Eigen::Matrix3d R_world2camera = R_camera2gimbal_.transpose() * R_gimbal2world_.transpose();
-  Eigen::Vector3d t_world2camera = -R_camera2gimbal_.transpose() * t_camera2gimbal_;
+  Eigen::Vector3d t_world2camera = world_to_camera(Eigen::Vector3d::Zero());
 
   cv::Mat rvec;
   cv::Mat tvec;

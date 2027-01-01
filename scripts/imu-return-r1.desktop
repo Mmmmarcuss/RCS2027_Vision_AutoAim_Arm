@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=IMU 回中测试
+Comment=使用棋盘格检测回中偏差并记录三轴姿态
+Icon=camera-photo
+Exec=bash /userdata/rm_dev/Marcus_Vision_AutoAim/scripts/imu-return-r1.sh
+Terminal=false
+StartupNotify=false

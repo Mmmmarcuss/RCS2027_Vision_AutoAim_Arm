@@ -38,8 +38,14 @@ use_kalman: true
 camera_matrix: [2333.81845, 0, 730.523115, 0, 2334.45611, 530.608123, 0, 0, 1]
 distort_coeffs: [-0.06563829, 0.11190596, -0.00109139, 0.00025149, 0]
 R_gimbal2imubody: [1, 0, 0, 0, 1, 0, 0, 0, 1]
-R_camera2gimbal: [0, 0, 1, -1, 0, 0, 0, -1, 0]
-t_camera2gimbal: [0, 0, 0]
+# DA8466261, 2026-12-30, 270 views including group 25.
+# Camera -> pitch frame (X forward, Y left, Z up). Row-major R, translation in m.
+R_camera2gimbal: [-0.028918305551740797, 0.011590039191897272, 0.9995145834831758,
+                  -0.9995607116769731, -0.0068272045918796875, -0.028840474151505313,
+                   0.0064896283282780964, -0.9999095260417268, 0.011782379011469057]
+t_camera2gimbal: [0.1304640149949885, -0.015118139370109017, 0.07658182211369777]
+# Pitch axis is behind the yaw axis. This offset rotates with yaw only.
+yaw_to_pitch_x_m: -0.030
 # UART Pitch is positive up. Pipeline limits below use positive down.
 yaw_offset: 0
 pitch_offset: 0

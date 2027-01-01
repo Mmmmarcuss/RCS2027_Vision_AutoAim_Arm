@@ -27,7 +27,7 @@ struct Feedback {
     return (status & 1) && !(fault & 0x09) && finite_angles();
   }
   bool usable() const {
-    return pose_ok() && !fault && (status & 2) && std::isfinite(speed) && speed>0 &&
+    return pose_ok() && !fault && (status & 2) && std::isfinite(speed) && speed>=14.0f &&
            (mode==1 || mode==2) && (color==1 || color==2);
   }
 };
@@ -79,6 +79,10 @@ class Parser {
  public:
   uint64_t bad_crc=0, malformed=0;
   template<class F> void feed(const Byte* bytes,size_t n,F accept) {
+    feed_raw(bytes,n,[&](const Feedback& f,const Byte*,size_t){ accept(f); });
+  }
+  // Raw bytes are valid only during the synchronous callback.
+  template<class F> void feed_raw(const Byte* bytes,size_t n,F accept) {
     for(size_t i=0;i<n;i++) {
       buf.push_back(bytes[i]);
       while(!buf.empty()) {
@@ -96,10 +100,10 @@ class Parser {
         }
         Feedback f{u16(p+4),u32(p+8),f32(p+12),-f32(p+16),f32(p+20),f32(p+24),
                    p[28],p[29],Byte(p[30]&0x0b),Byte(p[31]&0x0f)};
-        buf.clear();
         // Keep the sequence barrier even for a bad payload. State revokes the old result.
         if(f.mode>2 || f.color>2 || !f.finite_angles() || !std::isfinite(f.speed)) ++malformed;
-        accept(f);
+        accept(f,p,buf.size());
+        buf.clear();
       }
     }
   }

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=启动自瞄
+Comment=只读视觉预览和登录自启动设置
+Icon=camera-video
+Exec=bash /userdata/rm_dev/Marcus_Vision_AutoAim/scripts/vision-r1.sh
+Terminal=false
+StartupNotify=false

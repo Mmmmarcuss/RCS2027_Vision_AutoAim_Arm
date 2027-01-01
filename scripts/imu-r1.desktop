@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=IMU 实时姿态
+Icon=utilities-system-monitor
+Exec=bash /userdata/rm_dev/Marcus_Vision_AutoAim/scripts/imu-r1.sh
+Terminal=false

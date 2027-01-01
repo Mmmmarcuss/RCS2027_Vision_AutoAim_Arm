@@ -59,6 +59,8 @@ Settings settings(const YAML::Node& y) {
     if(!r.isUnitary(1e-3) || std::abs(r.determinant()-1)>1e-3) throw std::runtime_error(key);
   }
   values("t_camera2gimbal",3);
+  if(y["yaw_to_pitch_x_m"] && !std::isfinite(y["yaw_to_pitch_x_m"].as<double>()))
+    throw std::runtime_error("yaw_to_pitch_x_m");
   values("distort_coeffs",5);
   auto k=values("camera_matrix",9);
   if(k[0]<=0 || k[4]<=0 || k[8]!=1) throw std::runtime_error("camera_matrix");
