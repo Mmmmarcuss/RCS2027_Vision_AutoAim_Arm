@@ -109,11 +109,13 @@ int run(const std::string& path) {
   Frame frame;
   bool reset=false;
   std::atomic<unsigned> captures{0};
+  // 手动敌方颜色（下位机无回传时作为回退）：auto / red / blue
+  std::string manual_color=y["enemy_color"] ? y["enemy_color"].as<std::string>() : "auto";
   auto_aim::PipelineHooks hooks;
   if(use_shared) {
     hooks.get_image=[&](cv::Mat& image,Clock::time_point& t) {
       reader->read(image,t);
-      if(!image.empty() && reader->pose.status)
+      if(!image.empty() && (reader->pose.status & rm27::status_mask))
         state.receive(reader->pose,ms(t));
       return !image.empty();
     };
@@ -135,16 +137,23 @@ int run(const std::string& path) {
   };
   hooks.reset_tracking=[&]{ return reset; };
   hooks.get_bullet_speed=[&]{return frame.pose.usable() ? double(frame.pose.speed) : 0.0;};
-  hooks.filter_armors=[&](std::list<auto_aim::Armor>& armors) {
-    if(!frame.pose.usable()) {
-      if(cfg.commissioned) armors.clear();
-      return;
-    }
-    auto_aim::AutoAimPipeline::filter_armors_by_color(armors,frame.pose.color==1?"red":"blue");
+  auto resolve_enemy=[&]() -> std::string {
+    if(frame.pose.color==1) return "red";
+    if(frame.pose.color==2) return "blue";
+    if(manual_color=="red" || manual_color=="blue") return manual_color;
+    return "";
   };
-  hooks.get_color_labels=[&] {
-    const char* enemy=frame.pose.color==1?"red":frame.pose.color==2?"blue":"unknown";
-    return std::make_pair(std::string("-"),std::string(enemy));
+  hooks.filter_armors=[&,resolve_enemy](std::list<auto_aim::Armor>& armors) {
+    auto enemy=resolve_enemy();
+    if(enemy=="red" || enemy=="blue")
+      auto_aim::AutoAimPipeline::filter_armors_by_color(armors,enemy);
+    else if(cfg.commissioned)
+      armors.clear();
+  };
+  hooks.get_color_labels=[&,resolve_enemy] {
+    auto enemy=resolve_enemy();
+    if(enemy.empty()) enemy="unknown";
+    return std::make_pair(std::string("-"),enemy);
   };
   auto report=Clock::now();
   hooks.on_frame_done=[&](const auto_aim::PipelineFrameContext& ctx) {

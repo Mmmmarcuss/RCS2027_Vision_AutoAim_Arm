@@ -7,7 +7,7 @@ int main() {
   // Fixed peer vectors from docs. Do not generate their CRC with the code under test.
   const std::array<Byte,34> sample{
     0xa5,0x5a,1,1,42,0,24,0,0xe8,3,0,0,0,0,0x48,0x41,0,0,0x40,0x40,
-    0,0,0x80,0xbf,0,0,0x70,0x41,1,2,3,0,0xf9,0x72};
+    0,0,0x80,0xbf,0,0,0x70,0x41,1,2,1,0,0xf8,0x12};
   const Packet reply{
     0xa5,0x5a,1,2,8,0,15,0,0xce,9,0,0,0,0,0x48,0x41,0,0,0x40,0x40,1,0,0,0x17,0x61};
   Feedback peer;
@@ -39,7 +39,7 @@ int main() {
   p.feed(bad.data(),bad.size(),cb);
   CHECK(!got && p.bad_crc==1 && p.malformed==1);
   for(auto b:data) p.feed(&b,1,cb);
-  CHECK(got==1 && f.seq==65535 && f.yaw==-12.5 && f.pitch==-3.25 && f.status==11 && !f.fault);
+  CHECK(got==1 && f.seq==65535 && f.yaw==-12.5 && f.pitch==-3.25 && f.status==9 && !f.fault);
   std::vector<Byte> pair(data.begin(),data.end());
   pair.insert(pair.end(),data.begin(),data.end());
   p.feed(pair.data(),pair.size(),cb); CHECK(got==3);
@@ -55,7 +55,7 @@ int main() {
     auto next=sample;
     put16(&next[4],43); put32(&next[8],1005);
     if(offset<28) putFloat(&next[offset],std::numeric_limits<float>::infinity());
-    else next[offset]=offset==30 ? 1 : offset==31 ? 2 : 3;
+    else next[offset]=offset==30 ? 0 : offset==31 ? 2 : 3;
     put16(&next[32],crc(next.data(),32));
     parser.feed(next.data(),next.size(),[&](Feedback x){test.receive(x,105);});
     CHECK(!test.snapshot(105).valid && !(test.snapshot(105).fault&Timeout));
@@ -64,7 +64,7 @@ int main() {
     test.finish(test.begin(105,106),2,3,true,true);
     auto blocked=test.snapshot(106);
     CHECK(!blocked.valid && !blocked.advice && !blocked.yaw && !blocked.pitch);
-    CHECK(blocked.fault==(offset<24 ? Pose : 0));
+    CHECK(blocked.fault==((offset<24 || offset==30) ? Pose : 0));
     auto restored=peer;
     restored.seq=44; restored.stamp=1010;
     CHECK(test.receive(restored,110));
@@ -88,7 +88,7 @@ int main() {
     CHECK(frozen.receive(stale,105));
     CHECK(!frozen.receive(stale,106));
     auto repeated=frozen.begin(105,106).pose;
-    CHECK(repeated.status==11 && repeated.speed==16 && repeated.yaw==peer.yaw);
+    CHECK(repeated.status==9 && repeated.speed==16 && repeated.yaw==peer.yaw);
     CHECK(frozen.snapshot(105).valid && !(frozen.snapshot(105).fault&Pose));
     CHECK(!frozen.begin(121,121).pose.pose_ok()); // 21ms from sample, not 16ms
     ++stale.seq;
@@ -121,8 +121,8 @@ int main() {
     ++update.seq;
     if(i==0) update.mode=0;
     if(i==1) update.color=1;
-    if(i==2) update.status=1;
-    if(i==3) update.status=2;
+    if(i==2) update.speed=0;
+    if(i==3) update.status=0;
     if(i==4) update.fault=2;
     if(i==5) update.fault=8;
     CHECK(x.receive(update,105));
@@ -196,10 +196,10 @@ int main() {
     CHECK(x.receive(a,110));
     auto old=x.begin(100,110);
     CHECK(old.pose.seq==peer.seq && old.pose.mode==0 && old.pose.color==1);
-    ++a.seq; a.status=10;
+    ++a.seq; a.status=8;
     CHECK(x.receive(a,115));
     auto invalid=x.begin(115,115);
-    CHECK(invalid.pose.status==10 && !invalid.pose.pose_ok());
+    CHECK(invalid.pose.status==8 && !invalid.pose.pose_ok());
     ++a.seq;
     CHECK(x.receive(a,120));
     CHECK(x.begin(120,120).generation==invalid.generation);
@@ -254,7 +254,7 @@ int main() {
   s.receive(f,215);
   auto calibration=s.begin(215,216).pose;
   CHECK(calibration.pose_ok() && !calibration.usable());
-  f.seq=5; f.stamp=220; f.mode=2; f.speed=15; f.status=3;
+  f.seq=5; f.stamp=220; f.mode=2; f.speed=15; f.status=1;
   s.fault(Inference,false);
   s.receive(f,220);
   s.capture(220);

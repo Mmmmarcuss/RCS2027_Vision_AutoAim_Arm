@@ -14,6 +14,7 @@ root=Path(__file__).resolve().parents[1]
 base=Path(GLib.get_user_config_dir())
 login=base/"autostart/rm27-vision-view.desktop"
 setting=base/"rm27/vision-view-mode"
+color_setting=base/"rm27/enemy-color"
 log=root/"build/vision-view.log"
 
 MODES=("detect","track","full")
@@ -88,7 +89,7 @@ class Launcher(Gtk.Application):
             self.win.present()
             return
         self.win=Gtk.ApplicationWindow(application=self,title="启动自瞄")
-        self.win.set_default_size(430,380)
+        self.win.set_default_size(430,450)
         self.win.set_border_width(22)
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         self.win.add(box)
@@ -102,7 +103,16 @@ class Launcher(Gtk.Application):
         for r,mode in ((self.detect,"detect"),(self.track,"track"),(self.full,"full")):
             r.set_active(saved==mode)
         for r in (self.detect,self.track,self.full): box.add(r)
-        box.add(Gtk.Label(label="仅检测为只读预览；检测+跟踪与完整控制会向主控发包",xalign=0))
+        saved_color=color_setting.read_text().strip() if color_setting.exists() else "auto"
+        self.color_red=Gtk.RadioButton.new_with_label_from_widget(None,"敌方装甲板：红色")
+        self.color_blue=Gtk.RadioButton.new_with_label_from_widget(self.color_red,"敌方装甲板：蓝色")
+        self.color_auto=Gtk.RadioButton.new_with_label_from_widget(self.color_red,"敌方装甲板：自动（下位机）")
+        for r,c in ((self.color_red,"red"),(self.color_blue,"blue"),(self.color_auto,"auto")):
+            r.set_active(saved_color==c)
+        color_row=Gtk.Box(spacing=12)
+        for r in (self.color_red,self.color_blue,self.color_auto): color_row.pack_start(r,False,False,0)
+        box.add(color_row)
+        box.add(Gtk.Label(label="敌方颜色在下位机无回传时生效；仅检测为只读预览，跟踪/完整控制会向主控发包",xalign=0))
         self.serial=Gtk.Label(xalign=0)
         self.serial.set_line_wrap(True)
         box.add(self.serial)
@@ -155,7 +165,9 @@ class Launcher(Gtk.Application):
             if self.full.get_active(): self.mode="full"
             elif self.track.get_active(): self.mode="track"
             else: self.mode="detect"
+            self.color="red" if self.color_red.get_active() else ("blue" if self.color_blue.get_active() else "auto")
             save(self.mode,self.auto.get_active())
+            color_setting.write_text(self.color)
             self.status.set_text("已保存，下次登录自动启动所选模式" if self.auto.get_active() else "已保存，自动启动已关闭")
             return True
         except OSError as e:
@@ -169,7 +181,7 @@ class Launcher(Gtk.Application):
         if not self.persist():return
         try:
             with log.open("w") as out:
-                self.proc=subprocess.Popen(["bash","scripts/vision-r1.sh",self.mode],cwd=root,
+                self.proc=subprocess.Popen(["bash","scripts/vision-r1.sh",self.mode,self.color],cwd=root,
                                            stdout=out,stderr=subprocess.STDOUT)
         except OSError as e:
             self.status.set_text(str(e))

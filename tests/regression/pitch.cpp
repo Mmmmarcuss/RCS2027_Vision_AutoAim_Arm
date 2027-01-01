@@ -51,7 +51,7 @@ int main(int argc,char** argv) {
   } else if(name=="interrupted" || name=="invalid_sensor") {
     Settings cfg; cfg.commissioned=true;
     State state(cfg);
-    Feedback f{5,10,0,1,0,15,1,1,3,0};
+    Feedback f{5,10,0,1,0,15,1,1,1,0};
     CHECK(state.receive(f,100));
     state.capture(100);
     auto frame=state.begin(100,100);

@@ -54,6 +54,7 @@ class State {
   void disconnect() { std::lock_guard<std::mutex> lock(mu); invalidate(); }
   bool receive(Feedback f,uint32_t now) {
     std::lock_guard<std::mutex> lock(mu);
+    f.status &= status_mask; // Shared feedback may bypass the wire parser.
     if(!fresh(now)) invalidate();
     const uint32_t dt=f.stamp-last_stamp.value_or(f.stamp);
     const bool advanced=!last_stamp || (dt>0 && dt<0x80000000u);
@@ -62,12 +63,11 @@ class State {
       const auto step=uint16_t(f.seq-old.seq);
       if(!step || step>=32768) return false;
       // A timestamp going backwards, or a repeat of a stale sample, cannot
-      // restore imu_valid. Preserve the speed and control bits.
+      // restore imu_valid. Preserve the control feedback bit.
       if(!advanced && (dt!=0 || !pose_fresh(now) || !f.pose_ok())) f.status&=Byte(0xfe);
       const bool changed=f.mode!=old.mode || f.color!=old.color ||
                          f.usable()!=old.usable() || f.fault!=old.fault ||
-                         f.pose_ok()!=old.pose_ok() ||
-                         ((f.status^old.status)&2);
+                         f.pose_ok()!=old.pose_ok();
       if(!advanced) {
         // New status, same measurement. Never move the image/IMU time anchor.
         if(changed) { revoke(); waiting_for_pose=true; }

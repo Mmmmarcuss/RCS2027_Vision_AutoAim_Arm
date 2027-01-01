@@ -1,6 +1,8 @@
 # RM27 重装视觉 · Youyeetoo R1
 
-当前入口为 `src/hero.cpp`，使用 [RM27 串口协议 v1](docs/RM27-protocol.md)、海康相机和 YOLOv8 RKNN 模型。默认配置 `configs/hero.yaml` 关闭控制输出和发射建议。板端沿用已有的 `r1-vision-init.service`，本工程不会修改系统频率或 USB 设置。
+当前入口为 `src/hero.cpp`，使用 [RM27 串口协议 v1](docs/RM27-protocol.md)、海康相机和 YOLOv8 RKNN 模型。板端沿用已有的 `r1-vision-init.service`，本工程不会修改系统频率或 USB 设置。
+
+**仓库保留 R1 实机配置。** `configs/hero.yaml` 中 `commissioned: true` 允许输出控制指令，`auto_fire: false` 关闭发射建议。桌面完整控制模式会在运行配置中将 `auto_fire` 改为 `true`。标定或台架验收前，请确认实际加载的配置中两项均为 `false`。
 
 在 R1 上从仓库根目录构建，默认使用 `~/rm_dev/rknn_env`。若该路径未映射到实际 SDK，在第一条命令追加 `-DSP_RKNN_ROOT=/userdata/rm_dev/rknn_env`。
 
@@ -11,7 +13,7 @@ cmake --build build -j2 --target hero camera_test rm27_protocol_test
 bash scripts/check_board.sh /dev/gimbal
 ```
 
-`bash autostart.sh` 自动加载构建时选定的运行库。单独运行测试程序前执行 `source build/r1-env.sh`。默认由 Linux 调度 CPU，按需用 `SP_TASKSET_CORES` 限制核范围。标定和台架验收前保持 `commissioned` 和 `auto_fire` 关闭。
+`bash autostart.sh` 自动加载构建时选定的运行库。单独运行测试程序前执行 `source build/r1-env.sh`。默认由 Linux 调度 CPU，按需用 `SP_TASKSET_CORES` 限制核范围。
 
 <details>
 <summary>原版 Firefly 哨兵工程资料（历史构建命令、标定值和性能数据不适用于 R1）</summary>

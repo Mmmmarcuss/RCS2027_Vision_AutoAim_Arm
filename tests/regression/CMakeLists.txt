@@ -17,7 +17,7 @@ function(suite name)
     add_test(NAME ${name}.${scenario} COMMAND ${name} ${scenario})
   endforeach()
 endfunction()
-suite(feedback speed heartbeat raw flags nonfinite duplicate frozen disconnect reboot rollover)
+suite(feedback speed reserved heartbeat raw flags nonfinite duplicate frozen disconnect reboot rollover)
 
 # Compile the two production functions without camera, Eigen or inference dependencies.
 # Both functions end with a closing brace in column one. Fail if the layout changes.

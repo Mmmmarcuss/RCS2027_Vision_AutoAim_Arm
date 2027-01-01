@@ -120,6 +120,7 @@ void MultiThreadDetector::rknn_worker_loop(int worker_id)
       job_queue_.pop_front();
     }
 
+    const auto dequeued = std::chrono::steady_clock::now();
     double inference_ms = -1;
     std::list<Armor> armors;
     try {
@@ -156,10 +157,19 @@ void MultiThreadDetector::rknn_worker_loop(int worker_id)
       tools::logger()->error("RKNN frame rejected: {}", e.what());
     }
     {
+      static thread_local auto next_sample = std::chrono::steady_clock::now();
+      const auto done = std::chrono::steady_clock::now();
+      if (done >= next_sample) {
+        next_sample = done + std::chrono::seconds(2);
+        auto elapsed_ms = [](auto dt){ return std::chrono::duration<double,std::milli>(dt).count(); };
+        tools::logger()->info("preview seq={} feed_ms={:.1f} queue_ms={:.1f} detector_ms={:.1f} rknn_ms={:.1f} detected={}",
+          job.seq, elapsed_ms(job.queued-job.t), elapsed_ms(dequeued-job.queued), elapsed_ms(done-dequeued), inference_ms, armors.size());
+      }
       std::lock_guard<std::mutex> lk(result_mtx_);
       if (job.seq < next_pop_seq_) continue; // Another core already returned a newer frame.
       ready_results_[job.seq] = {std::move(job.img), std::move(armors), job.t, inference_ms};
-      while (ready_results_.size() > 8) ready_results_.erase(ready_results_.begin());
+      // Workers can finish out of order. Keep the highest sequence, not the last arrival.
+      if (ready_results_.size() > 1) ready_results_.erase(ready_results_.begin());
     }
     result_cv_.notify_all();
   }
@@ -168,10 +178,8 @@ void MultiThreadDetector::rknn_worker_loop(int worker_id)
 void MultiThreadDetector::push(cv::Mat img, std::chrono::steady_clock::time_point t)
 {
   std::lock_guard<std::mutex> lk(job_mtx_);
-  if (job_queue_.size() >= 16) {
-    tools::logger()->debug("[MultiThreadDetector] RKNN job queue full, dropping oldest");
-    job_queue_.pop_front();
-  }
+  // Prefer the latest capture. Jobs already taken by workers are unaffected.
+  job_queue_.clear();
   job_queue_.push_back({next_push_seq_++, std::move(img), t});
   job_cv_.notify_one();
 }

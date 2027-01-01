@@ -1,6 +1,6 @@
 # RM27 Hero / Hikrobot MV-CS016-10UC / RK3588
-# Bench defaults: output inhibited until calibrated and commissioned.
-commissioned: false
+# R1 deployment. Disable commissioned and auto_fire for bench checks.
+commissioned: true
 auto_fire: false  # Allow fire advice in mode 2 only. The controller decides.
 com_port: "/dev/gimbal"   # "" for disconnected bench
 rx_timeout_ms: 50
@@ -13,7 +13,7 @@ pattern_cols: 11
 pattern_rows: 8
 center_distance_mm: 15
 camera_name: "hikrobot"
-serial_number: ""
+serial_number: "DA8466261"
 rotate_180_deg: false
 exposure_ms: 2
 gain: 10
@@ -53,8 +53,8 @@ t_gimbal2muzzle: [0.139, 0.0, 0.0]
 yaw_offset: 0
 pitch_offset: 0
 pitch_guard_enabled: true
-pitch_cmd_min_deg: 0
-pitch_cmd_max_deg: 0
+pitch_cmd_min_deg: -25
+pitch_cmd_max_deg: 40
 pitch_cmd_max_step_deg: 1.5
 pitch_guard_max_error_deg: 5
 comming_angle: 55
@@ -62,7 +62,7 @@ leaving_angle: 20
 decision_speed: 7
 high_speed_delay_time: 0.0
 low_speed_delay_time: 0.0
-first_tolerance: 3
-second_tolerance: 2
+first_tolerance: 4
+second_tolerance: 3
 judge_distance: 2
-fire_hold_ms: 80   # 开火建议置 1 后最小保持时长(ms)，桥接云台就绪抖动
+fire_hold_ms: 100   # 开火建议置 1 后最小保持时长(ms)，桥接云台就绪抖动

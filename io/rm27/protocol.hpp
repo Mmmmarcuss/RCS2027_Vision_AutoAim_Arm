@@ -10,6 +10,7 @@ namespace rm27 {
 using Byte = uint8_t;
 using Packet = std::array<Byte, 25>;
 inline constexpr Byte version = 1;  // 0 is invalid. Only V1 is supported.
+inline constexpr Byte status_mask = 0x09;  // bit0 IMU valid, bit3 control active
 static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
 
 // Both structs use vision coordinates in degrees. Wire Pitch is positive up,
@@ -27,7 +28,7 @@ struct Feedback {
     return (status & 1) && !(fault & 0x09) && finite_angles();
   }
   bool usable() const {
-    return pose_ok() && !fault && (status & 2) && std::isfinite(speed) && speed>=14.0f &&
+    return pose_ok() && !fault && std::isfinite(speed) && speed>=14.0f &&
            (mode==1 || mode==2) && (color==1 || color==2);
   }
 };
@@ -99,7 +100,7 @@ class Parser {
           ++bad_crc; buf.erase(buf.begin()); continue;
         }
         Feedback f{u16(p+4),u32(p+8),f32(p+12),-f32(p+16),f32(p+20),f32(p+24),
-                   p[28],p[29],Byte(p[30]&0x0b),Byte(p[31]&0x0f)};
+                   p[28],p[29],Byte(p[30]&status_mask),Byte(p[31]&0x0f)};
         // Keep the sequence barrier even for a bad payload. State revokes the old result.
         if(f.mode>2 || f.color>2 || !f.finite_angles() || !std::isfinite(f.speed)) ++malformed;
         accept(f,p,buf.size());

@@ -54,6 +54,7 @@ private:
     uint64_t seq{0};
     cv::Mat img;
     std::chrono::steady_clock::time_point t;
+    std::chrono::steady_clock::time_point queued = std::chrono::steady_clock::now();
   };
   struct RknnResult
   {

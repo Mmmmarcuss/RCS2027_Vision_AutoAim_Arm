@@ -5,7 +5,7 @@ using namespace rm27;
 #define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << " failed: " #x "\n"; return 1; } } while(0)
 
 Feedback sample(uint16_t seq, uint32_t stamp) {
-  return {seq,stamp,1,2,3,15,1,1,3,0};
+  return {seq,stamp,1,2,3,15,1,1,1,0};
 }
 bool blocked(State& s,uint32_t now) {
   auto p=encode(0,s.snapshot(now));
@@ -28,6 +28,30 @@ int main(int argc,char** argv) {
       auto f=first;
       f.speed=v;
       CHECK(f.usable()==(v>=14.f));
+    }
+  } else if(name=="reserved") {
+    Parser parser;
+    std::array<Byte,34> p{0xa5,0x5a,1,1,81,0,24,0};
+    putFloat(&p[24],15);
+    p[28]=1; p[29]=1;
+    for(int bits=0;bits<256;++bits) {
+      p[30]=Byte(bits);
+      put16(&p[32],crc(p.data(),32));
+      bool ok=false;
+      parser.feed_raw(p.data(),p.size(),[&](Feedback f,const Byte* raw,size_t n) {
+        ok=n==34 && raw[30]==bits && f.status==(bits&0x09) && f.usable()==bool(bits&1);
+      });
+      CHECK(ok);
+    }
+    // Old firmware may toggle reserved bits on both repeats and fresh samples.
+    auto f=first;
+    for(int bits:{3,1,5,7,1}) {
+      ++f.seq;
+      f.status=Byte(bits);
+      if(bits==5) f.stamp+=10;
+      CHECK(s.receive(f,105+f.seq-first.seq));
+      auto now=s.begin(110,110);
+      CHECK(now.pose.status==1 && now.generation==frame.generation && s.snapshot(110).valid);
     }
   } else if(name=="heartbeat") {
     auto f=sample(81,10000);
@@ -58,8 +82,8 @@ int main(int argc,char** argv) {
       auto f=sample(81+i,10010+i);
       if(i==0) f.speed=0;
       if(i==1) f.speed=-1;
-      if(i==2) f.status=1;
-      if(i==3) f.status=2;
+      if(i==2) f.status=0;
+      if(i==3) f.status=8;
       if(i==4) f.fault=1;
       CHECK(!f.usable());
       CHECK(s.receive(f,110+i));
@@ -72,7 +96,7 @@ int main(int argc,char** argv) {
     for(float v:{NAN,INFINITY,-INFINITY}) for(int offset:{12,16,20,24}) {
       std::array<Byte,34> p{0xa5,0x5a,1,1,0,0,24,0};
       put16(&p[4],seq); put32(&p[8],10000+seq);
-      p[28]=1; p[29]=1; p[30]=3;
+      p[28]=1; p[29]=1; p[30]=1;
       putFloat(&p[24],15); putFloat(&p[offset],v);
       put16(&p[32],crc(p.data(),32));
       bool rejected=false;
